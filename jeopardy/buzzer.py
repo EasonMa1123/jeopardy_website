@@ -7,8 +7,10 @@ from .config import (
     BUZZER_TIMEOUT_REOPEN_DELAY_SECONDS,
 )
 
+
 def _server_time_ms():
     return time.time_ns() // 1_000_000
+
 
 def _refresh_buzzer_state(cursor, game):
     state = {
@@ -17,25 +19,24 @@ def _refresh_buzzer_state(cursor, game):
         'window_remaining_ms': 0,
         'buzzer_expired': False
     }
-    if not game.get('current_question_id') or not game.get('question_start_time'):
+    question_start_time_ms = game.get('question_start_time_ms')
+    if not game.get('current_question_id') or question_start_time_ms is None:
         return state
 
-    if game['buzzer_active'] and game.get('buzzer_opened_at'):
-        cursor.execute(
-            "SELECT TIMESTAMPDIFF(MICROSECOND, %s, NOW(3)) DIV 1000 AS elapsed_ms",
-            (game['buzzer_opened_at'],)
-        )
-        elapsed_ms = cursor.fetchone()['elapsed_ms']
-        timeout_ms = int(game.get('buzzer_timeout') or 3) * 1000
+    now_ms = _server_time_ms()
+    timeout_ms = int(game.get('buzzer_timeout') or 3) * 1000
+    buzzer_opened_at_ms = game.get('buzzer_opened_at_ms')
+    if game['buzzer_active'] and buzzer_opened_at_ms is not None:
+        elapsed_ms = now_ms - int(buzzer_opened_at_ms)
         state['window_remaining_ms'] = max(0, timeout_ms - elapsed_ms)
         if state['window_remaining_ms'] == 0:
             cursor.execute("""
                 UPDATE games
-                SET buzzer_active = FALSE, buzzer_opened_at = NULL
+                SET buzzer_active = FALSE, buzzer_opened_at_ms = NULL
                 WHERE id = %s
             """, (game['id'],))
             game['buzzer_active'] = False
-            game['buzzer_opened_at'] = None
+            game['buzzer_opened_at_ms'] = None
 
             cursor.execute("""
                 SELECT COUNT(*) AS candidate_count
@@ -45,14 +46,13 @@ def _refresh_buzzer_state(cursor, game):
             """, (game['current_question_id'], game['buzzer_round']))
             candidate_count = cursor.fetchone()['candidate_count']
             if not game.get('current_buzzer_player_id') and not candidate_count:
+                reopen_at_ms = now_ms + BUZZER_TIMEOUT_REOPEN_DELAY_SECONDS * 1000
                 cursor.execute("""
                     UPDATE games
-                    SET buzzer_reopen_time = DATE_ADD(NOW(3), INTERVAL %s SECOND),
-                        buzzer_round = buzzer_round + 1
+                    SET buzzer_reopen_time_ms = %s, buzzer_round = buzzer_round + 1
                     WHERE id = %s
-                """, (BUZZER_TIMEOUT_REOPEN_DELAY_SECONDS, game['id']))
-                cursor.execute("SELECT buzzer_reopen_time FROM games WHERE id = %s", (game['id'],))
-                game['buzzer_reopen_time'] = cursor.fetchone()['buzzer_reopen_time']
+                """, (reopen_at_ms, game['id']))
+                game['buzzer_reopen_time_ms'] = reopen_at_ms
                 game['buzzer_round'] += 1
                 state['reopen_remaining_ms'] = BUZZER_TIMEOUT_REOPEN_DELAY_SECONDS * 1000
                 state['buzzer_expired'] = True
@@ -70,11 +70,9 @@ def _refresh_buzzer_state(cursor, game):
     if cursor.fetchone()['candidate_count']:
         return state
 
-    if game.get('buzzer_reopen_time'):
-        cursor.execute("""
-            SELECT GREATEST(0, TIMESTAMPDIFF(MICROSECOND, NOW(3), %s) DIV 1000) AS remaining_ms
-        """, (game['buzzer_reopen_time'],))
-        state['reopen_remaining_ms'] = cursor.fetchone()['remaining_ms']
+    buzzer_reopen_time_ms = game.get('buzzer_reopen_time_ms')
+    if buzzer_reopen_time_ms is not None:
+        state['reopen_remaining_ms'] = max(0, int(buzzer_reopen_time_ms) - now_ms)
         if state['reopen_remaining_ms'] > 0:
             state['buzzer_expired'] = True
             return state
@@ -90,10 +88,10 @@ def _refresh_buzzer_state(cursor, game):
         if total_players and incorrect_count >= total_players:
             cursor.execute("""
                 UPDATE players
-                SET can_buzz = TRUE, buzzer_reopen_time = NULL
+                SET can_buzz = TRUE, buzzer_reopen_time_ms = NULL
                 WHERE game_id = %s
-                  AND (buzzer_reopen_time IS NULL OR buzzer_reopen_time <= NOW(3))
-            """, (game['id'],))
+                  AND (buzzer_reopen_time_ms IS NULL OR buzzer_reopen_time_ms <= %s)
+            """, (game['id'], now_ms))
         else:
             cursor.execute("""
                 UPDATE players
@@ -102,40 +100,37 @@ def _refresh_buzzer_state(cursor, game):
                   AND id NOT IN (
                       SELECT player_id FROM answers WHERE question_id = %s
                   )
-                  AND (buzzer_reopen_time IS NULL OR buzzer_reopen_time <= NOW(3))
-            """, (game['id'], game['current_question_id']))
+                  AND (buzzer_reopen_time_ms IS NULL OR buzzer_reopen_time_ms <= %s)
+            """, (game['id'], game['current_question_id'], now_ms))
 
+        buzzer_opened_at_ms = now_ms
         cursor.execute("""
             UPDATE games
-            SET buzzer_active = TRUE, buzzer_opened_at = NOW(3), buzzer_reopen_time = NULL
+            SET buzzer_active = TRUE, buzzer_opened_at_ms = %s, buzzer_reopen_time_ms = NULL
             WHERE id = %s
-        """, (game['id'],))
+        """, (buzzer_opened_at_ms, game['id']))
         game['buzzer_active'] = True
-        cursor.execute("SELECT buzzer_opened_at FROM games WHERE id = %s", (game['id'],))
-        game['buzzer_opened_at'] = cursor.fetchone()['buzzer_opened_at']
-        game['buzzer_reopen_time'] = None
-        state['window_remaining_ms'] = int(game.get('buzzer_timeout') or 3) * 1000
+        game['buzzer_opened_at_ms'] = buzzer_opened_at_ms
+        game['buzzer_reopen_time_ms'] = None
+        state['window_remaining_ms'] = timeout_ms
         return state
 
-    cursor.execute(
-        "SELECT TIMESTAMPDIFF(MICROSECOND, %s, NOW(3)) DIV 1000 AS elapsed_ms",
-        (game['question_start_time'],)
-    )
-    elapsed_ms = cursor.fetchone()['elapsed_ms']
+    elapsed_ms = now_ms - int(question_start_time_ms)
     state['countdown_remaining_ms'] = max(0, BUZZER_COUNTDOWN_MS - elapsed_ms)
     if state['countdown_remaining_ms'] > 0:
         return state
 
+    buzzer_opened_at_ms = now_ms
     cursor.execute("""
         UPDATE games
-        SET buzzer_active = TRUE, buzzer_opened_at = NOW(3)
+        SET buzzer_active = TRUE, buzzer_opened_at_ms = %s
         WHERE id = %s
-    """, (game['id'],))
+    """, (buzzer_opened_at_ms, game['id']))
     game['buzzer_active'] = True
-    cursor.execute("SELECT buzzer_opened_at FROM games WHERE id = %s", (game['id'],))
-    game['buzzer_opened_at'] = cursor.fetchone()['buzzer_opened_at']
-    state['window_remaining_ms'] = int(game.get('buzzer_timeout') or 3) * 1000
+    game['buzzer_opened_at_ms'] = buzzer_opened_at_ms
+    state['window_remaining_ms'] = timeout_ms
     return state
+
 
 def _promote_queued_buzzer(cursor, game_id, question_id, round_number):
     cursor.execute("""
@@ -156,6 +151,7 @@ def _promote_queued_buzzer(cursor, game_id, question_id, round_number):
     """, (next_attempt['player_id'], game_id))
     return next_attempt['player_id']
 
+
 def _finish_wrong_buzz(cursor, game_id, question_id, round_number, player_id):
     cursor.execute("""
         UPDATE buzz_attempts
@@ -165,10 +161,9 @@ def _finish_wrong_buzz(cursor, game_id, question_id, round_number, player_id):
     """, (question_id, round_number, player_id))
     cursor.execute("""
         UPDATE players
-        SET can_buzz = FALSE,
-            buzzer_reopen_time = DATE_ADD(NOW(3), INTERVAL %s SECOND)
+        SET can_buzz = FALSE, buzzer_reopen_time_ms = %s
         WHERE id = %s
-    """, (BUZZER_PLAYER_LOCKOUT_SECONDS, player_id))
+    """, (_server_time_ms() + BUZZER_PLAYER_LOCKOUT_SECONDS * 1000, player_id))
 
     next_player_id = _promote_queued_buzzer(cursor, game_id, question_id, round_number)
     if next_player_id:
@@ -178,9 +173,9 @@ def _finish_wrong_buzz(cursor, game_id, question_id, round_number, player_id):
         UPDATE games
         SET current_buzzer_player_id = NULL,
             buzzer_active = FALSE,
-            buzzer_opened_at = NULL,
-            buzzer_reopen_time = DATE_ADD(NOW(3), INTERVAL %s SECOND),
+            buzzer_opened_at_ms = NULL,
+            buzzer_reopen_time_ms = %s,
             buzzer_round = buzzer_round + 1
         WHERE id = %s
-    """, (BUZZER_REOPEN_DELAY_SECONDS, game_id))
+    """, (_server_time_ms() + BUZZER_REOPEN_DELAY_SECONDS * 1000, game_id))
     return None

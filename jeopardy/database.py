@@ -11,6 +11,9 @@ def init_db():
     conn = get_db_connection()
     try:
         with conn.cursor() as cursor:
+            migrate_game_timing = False
+            migrate_player_timing = False
+
             # Users table (hosts)
             cursor.execute("""
                 CREATE TABLE IF NOT EXISTS users (
@@ -29,10 +32,14 @@ def init_db():
                     host_id INT NOT NULL,
                     status VARCHAR(20) DEFAULT 'waiting',
                     current_question_id INT,
-                    question_start_time TIMESTAMP(3) NULL,
+                    question_start_time TIMESTAMP NULL,
+                    question_start_time_ms BIGINT NULL,
                     buzzer_active BOOLEAN DEFAULT FALSE,
                     buzzer_timeout INT DEFAULT 3,
-                    buzzer_opened_at TIMESTAMP(3) NULL,
+                    buzzer_opened_at TIMESTAMP NULL,
+                    buzzer_opened_at_ms BIGINT NULL,
+                    buzzer_reopen_time TIMESTAMP NULL,
+                    buzzer_reopen_time_ms BIGINT NULL,
                     buzzer_round INT NOT NULL DEFAULT 1,
                     current_buzzer_player_id INT,
                     is_ended BOOLEAN DEFAULT FALSE,
@@ -58,16 +65,19 @@ def init_db():
             except:
                 pass
             cursor.execute("SHOW COLUMNS FROM games LIKE 'buzzer_reopen_time'")
-            if cursor.fetchone():
-                cursor.execute("ALTER TABLE games MODIFY COLUMN buzzer_reopen_time TIMESTAMP(3) NULL")
-            else:
-                cursor.execute("ALTER TABLE games ADD COLUMN buzzer_reopen_time TIMESTAMP(3) NULL")
-            cursor.execute("ALTER TABLE games MODIFY COLUMN question_start_time TIMESTAMP(3) NULL")
+            if not cursor.fetchone():
+                cursor.execute("ALTER TABLE games ADD COLUMN buzzer_reopen_time TIMESTAMP NULL")
+            cursor.execute("SHOW COLUMNS FROM games LIKE 'question_start_time'")
+            if not cursor.fetchone():
+                cursor.execute("ALTER TABLE games ADD COLUMN question_start_time TIMESTAMP NULL")
             cursor.execute("SHOW COLUMNS FROM games LIKE 'buzzer_opened_at'")
-            if cursor.fetchone():
-                cursor.execute("ALTER TABLE games MODIFY COLUMN buzzer_opened_at TIMESTAMP(3) NULL")
-            else:
-                cursor.execute("ALTER TABLE games ADD COLUMN buzzer_opened_at TIMESTAMP(3) NULL")
+            if not cursor.fetchone():
+                cursor.execute("ALTER TABLE games ADD COLUMN buzzer_opened_at TIMESTAMP NULL")
+            for column in ('question_start_time_ms', 'buzzer_opened_at_ms', 'buzzer_reopen_time_ms'):
+                cursor.execute("SHOW COLUMNS FROM games LIKE %s", (column,))
+                if not cursor.fetchone():
+                    cursor.execute(f"ALTER TABLE games ADD COLUMN {column} BIGINT NULL")
+                    migrate_game_timing = True
             cursor.execute("SHOW COLUMNS FROM games LIKE 'buzzer_round'")
             if not cursor.fetchone():
                 cursor.execute("ALTER TABLE games ADD COLUMN buzzer_round INT NOT NULL DEFAULT 1")
@@ -89,7 +99,8 @@ def init_db():
                     score INT DEFAULT 0,
                     buzzer_order INT DEFAULT 0,
                     can_buzz BOOLEAN DEFAULT TRUE,
-                    buzzer_reopen_time TIMESTAMP(3) NULL,
+                    buzzer_reopen_time TIMESTAMP NULL,
+                    buzzer_reopen_time_ms BIGINT NULL,
                     FOREIGN KEY (game_id) REFERENCES games(id),
                     INDEX idx_game_id (game_id)
                 )
@@ -145,10 +156,35 @@ def init_db():
             
             # Add buzzer_reopen_time column if it doesn't exist
             cursor.execute("SHOW COLUMNS FROM players LIKE 'buzzer_reopen_time'")
-            if cursor.fetchone():
-                cursor.execute("ALTER TABLE players MODIFY COLUMN buzzer_reopen_time TIMESTAMP(3) NULL")
-            else:
-                cursor.execute("ALTER TABLE players ADD COLUMN buzzer_reopen_time TIMESTAMP(3) NULL")
+            if not cursor.fetchone():
+                cursor.execute("ALTER TABLE players ADD COLUMN buzzer_reopen_time TIMESTAMP NULL")
+            cursor.execute("SHOW COLUMNS FROM players LIKE 'buzzer_reopen_time_ms'")
+            if not cursor.fetchone():
+                cursor.execute("ALTER TABLE players ADD COLUMN buzzer_reopen_time_ms BIGINT NULL")
+                migrate_player_timing = True
+
+            if migrate_game_timing:
+                cursor.execute("""
+                    UPDATE games
+                    SET question_start_time_ms = UNIX_TIMESTAMP(question_start_time) * 1000
+                    WHERE question_start_time_ms IS NULL AND question_start_time IS NOT NULL
+                """)
+                cursor.execute("""
+                    UPDATE games
+                    SET buzzer_opened_at_ms = UNIX_TIMESTAMP(buzzer_opened_at) * 1000
+                    WHERE buzzer_opened_at_ms IS NULL AND buzzer_opened_at IS NOT NULL
+                """)
+                cursor.execute("""
+                    UPDATE games
+                    SET buzzer_reopen_time_ms = UNIX_TIMESTAMP(buzzer_reopen_time) * 1000
+                    WHERE buzzer_reopen_time_ms IS NULL AND buzzer_reopen_time IS NOT NULL
+                """)
+            if migrate_player_timing:
+                cursor.execute("""
+                    UPDATE players
+                    SET buzzer_reopen_time_ms = UNIX_TIMESTAMP(buzzer_reopen_time) * 1000
+                    WHERE buzzer_reopen_time_ms IS NULL AND buzzer_reopen_time IS NOT NULL
+                """)
             
             # Answers table (track answer attempts)
             cursor.execute("""

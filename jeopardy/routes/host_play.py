@@ -81,9 +81,13 @@ def submit_answer():
                     cursor.execute("""
                         UPDATE games 
                         SET current_question_id = NULL,
+                            question_start_time = NULL,
+                            question_start_time_ms = NULL,
                             buzzer_active = FALSE,
                             buzzer_opened_at = NULL,
+                            buzzer_opened_at_ms = NULL,
                             buzzer_reopen_time = NULL,
+                            buzzer_reopen_time_ms = NULL,
                             current_buzzer_player_id = NULL,
                             last_correct_player_id = %s
                         WHERE id = %s
@@ -96,9 +100,13 @@ def submit_answer():
                             cursor.execute("""
                                 UPDATE games 
                                 SET current_question_id = NULL,
+                                    question_start_time = NULL,
+                                    question_start_time_ms = NULL,
                                     buzzer_active = FALSE,
                                     buzzer_opened_at = NULL,
+                                    buzzer_opened_at_ms = NULL,
                                     buzzer_reopen_time = NULL,
+                                    buzzer_reopen_time_ms = NULL,
                                     current_buzzer_player_id = NULL,
                                     last_correct_player_id = %s
                                 WHERE id = %s
@@ -107,9 +115,13 @@ def submit_answer():
                             cursor.execute("""
                                 UPDATE games 
                                 SET current_question_id = NULL,
+                                    question_start_time = NULL,
+                                    question_start_time_ms = NULL,
                                     buzzer_active = FALSE,
                                     buzzer_opened_at = NULL,
+                                buzzer_opened_at_ms = NULL,
                                     buzzer_reopen_time = NULL,
+                                buzzer_reopen_time_ms = NULL,
                                     current_buzzer_player_id = NULL
                                 WHERE id = %s
                             """, (player['game_id'],))
@@ -118,7 +130,9 @@ def submit_answer():
                 
                 # Reset all players' buzzer status
                 cursor.execute("""
-                    UPDATE players SET can_buzz = TRUE, buzzer_reopen_time = NULL WHERE game_id = %s
+                    UPDATE players
+                    SET can_buzz = TRUE, buzzer_reopen_time = NULL, buzzer_reopen_time_ms = NULL
+                    WHERE game_id = %s
                 """, (player['game_id'],))
             else:
                 _finish_wrong_buzz(
@@ -276,87 +290,6 @@ def host_game_state(room_code):
             
             countdown_remaining = (buzzer_state['countdown_remaining_ms'] + 999) // 1000
             buzzer_expired = buzzer_state['buzzer_expired']
-            if buzzer_state['countdown_remaining_ms'] > 0 and game['current_question_id'] and game['question_start_time']:
-                cursor.execute("""
-                    SELECT TIMESTAMPDIFF(SECOND, %s, NOW()) as elapsed
-                """, (game['question_start_time'],))
-                elapsed = cursor.fetchone()['elapsed']
-                
-                if elapsed < 3:
-                    # Still in countdown
-                    countdown_remaining = 3 - elapsed
-                    if game['buzzer_active']:
-                        cursor.execute("""
-                            UPDATE games SET buzzer_active = FALSE WHERE id = %s
-                        """, (game['id'],))
-                        conn.commit()
-                elif not game['buzzer_active'] and not game['current_buzzer_player_id']:
-                    # Check if we need to wait for buzzer_reopen_time (after wrong answer)
-                    if game.get('buzzer_reopen_time'):
-                        cursor.execute("""
-                            SELECT TIMESTAMPDIFF(SECOND, NOW(), %s) as time_remaining
-                        """, (game['buzzer_reopen_time'],))
-                        time_remaining = cursor.fetchone()['time_remaining']
-                        if time_remaining <= 0:
-                            # Time to reopen buzzer - check if all other players have answered wrong
-                            # Get total number of players
-                            cursor.execute("SELECT COUNT(*) as total FROM players WHERE game_id = %s", (game['id'],))
-                            total_players = cursor.fetchone()['total']
-                            
-                            # Count players who have answered incorrectly for this question
-                            cursor.execute("""
-                                SELECT COUNT(DISTINCT a.player_id) as incorrect_count
-                                FROM answers a
-                                WHERE a.question_id = %s AND a.is_correct = FALSE
-                            """, (game['current_question_id'],))
-                            incorrect_count_result = cursor.fetchone()
-                            incorrect_count = incorrect_count_result['incorrect_count'] if incorrect_count_result else 0
-                            
-                            # If all players have answered incorrectly, re-enable all who answered wrong
-                            # (but only if their individual buzzer_reopen_time has passed)
-                            # Otherwise, only enable players who haven't answered yet
-                            if incorrect_count >= total_players:
-                                # All players have answered incorrectly, re-enable those whose buzzer_reopen_time has passed
-                                cursor.execute("""
-                                    UPDATE players SET can_buzz = TRUE 
-                                    WHERE game_id = %s 
-                                    AND id IN (
-                                        SELECT DISTINCT player_id FROM answers 
-                                        WHERE question_id = %s AND is_correct = FALSE
-                                    )
-                                    AND (buzzer_reopen_time IS NULL OR buzzer_reopen_time <= NOW(3))
-                                """, (game['id'], game['current_question_id']))
-                            else:
-                                # Not all have answered wrong yet, only enable players who haven't answered
-                                cursor.execute("""
-                                    UPDATE players SET can_buzz = TRUE 
-                                    WHERE game_id = %s 
-                                    AND id NOT IN (
-                                        SELECT DISTINCT player_id FROM answers 
-                                        WHERE question_id = %s
-                                    )
-                                    AND (buzzer_reopen_time IS NULL OR buzzer_reopen_time <= NOW(3))
-                                """, (game['id'], game['current_question_id']))
-                            
-                            # Time to reopen buzzer
-                            cursor.execute("""
-                                UPDATE games SET buzzer_active = TRUE, buzzer_reopen_time = NULL WHERE id = %s
-                            """, (game['id'],))
-                            conn.commit()
-                            game['buzzer_active'] = True
-                    else:
-                        # Countdown finished, enable buzzer for all players
-                        cursor.execute("""
-                            UPDATE games SET buzzer_active = TRUE WHERE id = %s
-                        """, (game['id'],))
-                        # Enable buzzer for players who can still buzz (and whose buzzer_reopen_time has passed)
-                        cursor.execute("""
-                            UPDATE players SET can_buzz = TRUE 
-                            WHERE game_id = %s 
-                            AND (buzzer_reopen_time IS NULL OR buzzer_reopen_time <= NOW(3))
-                        """, (game['id'],))
-                        conn.commit()
-                        game['buzzer_active'] = True
             
             # Get last correct player info
             last_correct_player = None
