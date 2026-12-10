@@ -35,17 +35,16 @@ def allowed_file(filename, file_type='image'):
 
 
 timeout = 10
-# Database configuration - will be updated with actual credentials
 DB_CONFIG = {
     'charset': 'utf8mb4',
     'connect_timeout': timeout,
     'cursorclass': pymysql.cursors.DictCursor,
-    'db': 'defaultdb',
-    'host': 'mysql-2bd98258-d15-b95b.e.aivencloud.com',
-    'password': 'AVNS_jY_AdoAn1a8svXP93g5',
+    'db': os.environ.get('DB_NAME', 'defaultdb'),
+    'host': os.environ.get('DB_HOST', ''),
+    'password': os.environ.get('DB_PASSWORD', ''),
     'read_timeout': timeout,
-    'port': 22772,
-    'user': 'avnadmin',
+    'port': int(os.environ.get('DB_PORT', '3306')),
+    'user': os.environ.get('DB_USER', ''),
     'write_timeout': timeout
 }
 
@@ -1741,5 +1740,5 @@ def player_game_state(room_code):
 
 if __name__ == '__main__':
     init_db()
-    app.run(debug=True, host='0.0.0.0', port=8080)
+    app.run(debug=False, host='0.0.0.0', port=int(os.environ.get('PORT', '8080')))
 
