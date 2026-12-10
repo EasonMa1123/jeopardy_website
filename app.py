@@ -116,6 +116,21 @@ def init_db():
             except:
                 pass
             
+            # Players table (temporary players in game)
+            cursor.execute("""
+                CREATE TABLE IF NOT EXISTS players (
+                    id INT AUTO_INCREMENT PRIMARY KEY,
+                    game_id INT NOT NULL,
+                    name VARCHAR(50) NOT NULL,
+                    score INT DEFAULT 0,
+                    buzzer_order INT DEFAULT 0,
+                    can_buzz BOOLEAN DEFAULT TRUE,
+                    buzzer_reopen_time TIMESTAMP NULL,
+                    FOREIGN KEY (game_id) REFERENCES games(id),
+                    INDEX idx_game_id (game_id)
+                )
+            """)
+
             # Questions table
             cursor.execute("""
                 CREATE TABLE IF NOT EXISTS questions (
@@ -163,21 +178,6 @@ def init_db():
                 cursor.execute("ALTER TABLE questions ADD COLUMN audio_path VARCHAR(255)")
             except:
                 pass
-            
-            # Players table (temporary players in game)
-            cursor.execute("""
-                CREATE TABLE IF NOT EXISTS players (
-                    id INT AUTO_INCREMENT PRIMARY KEY,
-                    game_id INT NOT NULL,
-                    name VARCHAR(50) NOT NULL,
-                    score INT DEFAULT 0,
-                    buzzer_order INT DEFAULT 0,
-                    can_buzz BOOLEAN DEFAULT TRUE,
-                    buzzer_reopen_time TIMESTAMP NULL,
-                    FOREIGN KEY (game_id) REFERENCES games(id),
-                    INDEX idx_game_id (game_id)
-                )
-            """)
             
             # Add buzzer_reopen_time column if it doesn't exist
             try:
