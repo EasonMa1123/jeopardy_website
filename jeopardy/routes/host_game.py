@@ -1,5 +1,6 @@
 from flask import Blueprint, jsonify, redirect, render_template, request, session, url_for
 
+from ..buzzer import _server_time_ms
 from ..common import host_login_required
 from ..database import get_db_connection
 
@@ -140,8 +141,13 @@ def end_game(game_id):
                 UPDATE games 
                 SET is_ended = TRUE, 
                     current_question_id = NULL,
+                question_start_time = NULL,
+                question_start_time_ms = NULL,
                     buzzer_active = FALSE,
                     buzzer_opened_at = NULL,
+                    buzzer_opened_at_ms = NULL,
+                    buzzer_reopen_time = NULL,
+                    buzzer_reopen_time_ms = NULL,
                     current_buzzer_player_id = NULL
                 WHERE id = %s
             """, (game_id,))
@@ -206,10 +212,13 @@ def restart_game(game_id):
                     current_question_id = NULL,
                     buzzer_active = FALSE,
                     buzzer_opened_at = NULL,
+                    buzzer_opened_at_ms = NULL,
                     buzzer_round = 1,
                     current_buzzer_player_id = NULL,
                     question_start_time = NULL,
+                    question_start_time_ms = NULL,
                     buzzer_reopen_time = NULL,
+                    buzzer_reopen_time_ms = NULL,
                     room_code = %s
                 WHERE id = %s
             """, (new_room_code, game_id))
@@ -246,39 +255,48 @@ def start_question():
             # Reset all players' buzzer status (they can all buzz after countdown)
             # Set can_buzz to TRUE and clear buzzer_reopen_time so they can buzz after countdown
             cursor.execute("""
-                UPDATE players SET can_buzz = TRUE, buzzer_reopen_time = NULL WHERE game_id = %s
+                UPDATE players
+                SET can_buzz = TRUE, buzzer_reopen_time = NULL, buzzer_reopen_time_ms = NULL
+                WHERE game_id = %s
             """, (question['game_id'],))
             
             # Update game state - start with buzzer inactive for countdown
             # Room code stays the same (generated when game was created, only changes on restart)
             # Try to include last_answered_question_id, but handle if column doesn't exist
+            question_start_time_ms = _server_time_ms()
             try:
                 cursor.execute("""
                     UPDATE games 
                     SET current_question_id = %s, 
-                        question_start_time = NOW(3),
+                        question_start_time = NOW(),
+                        question_start_time_ms = %s,
                         buzzer_active = FALSE,
                         buzzer_opened_at = NULL,
+                        buzzer_opened_at_ms = NULL,
                         buzzer_round = 1,
                         buzzer_reopen_time = NULL,
+                        buzzer_reopen_time_ms = NULL,
                         current_buzzer_player_id = NULL,
                         last_answered_question_id = NULL
                     WHERE id = %s
-                """, (question_id, question['game_id']))
+                """, (question_id, question_start_time_ms, question['game_id']))
             except Exception as e:
                 # If column doesn't exist, try without it
                 if "Unknown column 'last_answered_question_id'" in str(e):
                     cursor.execute("""
                         UPDATE games 
                         SET current_question_id = %s, 
-                            question_start_time = NOW(3),
+                            question_start_time = NOW(),
+                            question_start_time_ms = %s,
                             buzzer_active = FALSE,
                             buzzer_opened_at = NULL,
+                            buzzer_opened_at_ms = NULL,
                             buzzer_round = 1,
                             buzzer_reopen_time = NULL,
+                            buzzer_reopen_time_ms = NULL,
                             current_buzzer_player_id = NULL
                         WHERE id = %s
-                    """, (question_id, question['game_id']))
+                    """, (question_id, question_start_time_ms, question['game_id']))
                     # Try to add the column for future use
                     try:
                         cursor.execute("ALTER TABLE games ADD COLUMN last_answered_question_id INT DEFAULT NULL")
