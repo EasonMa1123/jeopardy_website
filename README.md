@@ -30,17 +30,7 @@ A web-based Jeopardy game built with Python Flask backend, featuring real-time g
 pip install -r requirements.txt
 ```
 
-2. Configure database connection in `app.py`:
-```python
-DB_CONFIG = {
-    'host': 'your_host',
-    'user': 'your_username',
-    'password': 'your_password',
-    'database': 'jeopardy_db',
-    'charset': 'utf8mb4',
-    'cursorclass': pymysql.cursors.DictCursor
-}
-```
+2. Set the database environment variables `DB_HOST`, `DB_USER`, `DB_PASSWORD`, and `DB_NAME`. `DB_PORT` is optional and defaults to `3306`. For Cloud Run, configure these in the service settings and store `DB_PASSWORD` in Secret Manager.
 
 3. Run the application:
 ```bash
@@ -48,6 +38,15 @@ python app.py
 ```
 
 The database tables will be automatically created on first run.
+
+## Code structure
+
+- `app.py` remains the WSGI entry point used by Gunicorn and local startup.
+- `jeopardy/config.py` contains environment-based database settings, upload settings, and buzzer timings.
+- `jeopardy/database.py` manages the database connection and schema initialization.
+- `jeopardy/buzzer.py` contains buzzer timing, queue, and round logic.
+- `jeopardy/common.py` contains shared upload validation and host authentication helpers.
+- `jeopardy/routes/` separates main, host authentication, question management, host game management/gameplay, and player gameplay routes.
 
 4. Access the application:
 - https://jeopardy-website-40274242615.europe-west9.run.app

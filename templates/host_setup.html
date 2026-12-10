@@ -15,8 +15,8 @@
                 <button id="exportQuestionsBtn" class="btn btn-secondary">Export Questions</button>
                 <button id="importQuestionsBtn" class="btn btn-secondary">Import Questions</button>
                 <input type="file" id="importQuestionsFile" accept=".json" style="display: none;">
-                <a href="{{ url_for('host_dashboard') }}" class="btn btn-secondary">Back to Dashboard</a>
-                <a href="{{ url_for('host_game', room_code=game.room_code) }}" class="btn btn-primary">Start Game</a>
+                <a href="{{ url_for('auth.host_dashboard') }}" class="btn btn-secondary">Back to Dashboard</a>
+                <a href="{{ url_for('host_game.host_game', room_code=game.room_code) }}" class="btn btn-primary">Start Game</a>
             </div>
         </div>
         

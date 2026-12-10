@@ -1,6 +1,7 @@
 let pollInterval;
 let canBuzz = false;
 let isCurrentBuzzer = false;
+let serverTimeOffsetMs = 0;
 let lastQuestionId = null; // Track last question ID to preserve audio
 let audioState = { currentTime: 0, wasPlaying: false }; // Preserve audio state
 
@@ -77,30 +78,39 @@ document.addEventListener('visibilitychange', async () => {
 
 function setupEventListeners() {
     const buzzerBtn = document.getElementById('buzzerBtn');
+    const buzzerStatus = document.getElementById('buzzerStatus');
     const submitAnswerBtn = document.getElementById('submitAnswerBtn');
     const answerInput = document.getElementById('answerInput');
     
     buzzerBtn.addEventListener('click', async () => {
         if (!canBuzz) return;
+        const pressedAtMs = Math.round(Date.now() + serverTimeOffsetMs);
+        canBuzz = false;
+        buzzerBtn.disabled = true;
+        buzzerBtn.textContent = 'BUZZ RECORDED';
         
         try {
             const response = await fetch('/player/buzz', {
                 method: 'POST',
                 headers: {
                     'Content-Type': 'application/json'
-                }
+                },
+                body: JSON.stringify({ pressed_at_ms: pressedAtMs })
             });
             
             const data = await response.json();
             
             if (data.success) {
-                buzzerBtn.disabled = true;
-                buzzerBtn.textContent = 'BUZZED IN!';
+                buzzerStatus.textContent = data.status === 'queued'
+                    ? 'Buzz recorded — you are in the queue.'
+                    : 'Buzz recorded — comparing press times.';
                 buzzerBtn.classList.add('active');
             } else {
+                canBuzz = true;
                 alert('Error: ' + (data.error || 'Could not buzz in'));
             }
         } catch (error) {
+            canBuzz = true;
             console.error('Error:', error);
             alert('Error buzzing in');
         }
@@ -126,8 +136,10 @@ function setupEventListeners() {
 function startPolling() {
     pollInterval = setInterval(async () => {
         try {
+            const requestStartedAt = Date.now();
             const response = await fetch(`/player/game_state/${roomCode}`);
             const data = await response.json();
+            const responseReceivedAt = Date.now();
             
             if (data.error) {
                 if (data.game_ended) {
@@ -137,6 +149,10 @@ function startPolling() {
                 }
                 console.error('Polling error:', data.error);
                 return;
+            }
+
+            if (Number.isFinite(data.server_time_ms)) {
+                serverTimeOffsetMs = data.server_time_ms - (requestStartedAt + responseReceivedAt) / 2;
             }
             
             updateGameState(data);
@@ -237,83 +253,74 @@ function updateGameState(state) {
             }
         }
         
-        // Show buzzer if active and player can buzz
-        if (state.game.buzzer_active && !state.buzzer_expired) {
-            if (state.is_current_buzzer) {
-                // This player buzzed in - show answer input
-                buzzerSection.style.display = 'none';
-                answerSection.style.display = 'block';
-                isCurrentBuzzer = true;
-                
-                // Show appropriate input based on question type
-                const typeAnswerInput = document.getElementById('typeAnswerInput');
-                const mcAnswerInput = document.getElementById('mcAnswerInput');
-                const mcOptionsList = document.getElementById('mcOptionsList');
-                
-                if (question.question_type === 'multiple_choice' && question.options_list && question.options_list.length > 0) {
-                    typeAnswerInput.style.display = 'none';
-                    mcAnswerInput.style.display = 'block';
-                    mcOptionsList.innerHTML = '';
-                    const labels = ['A', 'B', 'C', 'D', 'E', 'F'];
-                    question.options_list.forEach((option, index) => {
-                        const optionDiv = document.createElement('div');
-                        optionDiv.className = 'mc-option';
-                        optionDiv.innerHTML = `<span class="mc-label">${labels[index]}.</span> ${option}`;
-                        optionDiv.dataset.option = option;
-                        optionDiv.addEventListener('click', function() {
-                            document.querySelectorAll('.mc-option').forEach(opt => opt.classList.remove('selected'));
-                            this.classList.add('selected');
-                            // Auto-submit after selection
-                            setTimeout(() => {
-                                submitAnswer(option);
-                            }, 300);
-                        });
-                        mcOptionsList.appendChild(optionDiv);
+        if (state.is_current_buzzer) {
+            buzzerSection.style.display = 'none';
+            answerSection.style.display = 'block';
+            isCurrentBuzzer = true;
+
+            const typeAnswerInput = document.getElementById('typeAnswerInput');
+            const mcAnswerInput = document.getElementById('mcAnswerInput');
+            const mcOptionsList = document.getElementById('mcOptionsList');
+
+            if (question.question_type === 'multiple_choice' && question.options_list && question.options_list.length > 0) {
+                typeAnswerInput.style.display = 'none';
+                mcAnswerInput.style.display = 'block';
+                mcOptionsList.innerHTML = '';
+                const labels = ['A', 'B', 'C', 'D', 'E', 'F'];
+                question.options_list.forEach((option, index) => {
+                    const optionDiv = document.createElement('div');
+                    optionDiv.className = 'mc-option';
+                    optionDiv.innerHTML = `<span class="mc-label">${labels[index]}.</span> ${option}`;
+                    optionDiv.dataset.option = option;
+                    optionDiv.addEventListener('click', function() {
+                        document.querySelectorAll('.mc-option').forEach(opt => opt.classList.remove('selected'));
+                        this.classList.add('selected');
+                        setTimeout(() => submitAnswer(option), 300);
                     });
-                } else {
-                    typeAnswerInput.style.display = 'block';
-                    mcAnswerInput.style.display = 'none';
-                }
-            } else if (state.countdown_remaining && state.countdown_remaining > 0) {
-                // Still in countdown
-                buzzerSection.style.display = 'block';
-                answerSection.style.display = 'none';
-                buzzerBtn.disabled = true;
-                buzzerBtn.textContent = 'WAIT...';
-                buzzerBtn.classList.remove('active');
-                buzzerStatus.textContent = `Countdown: ${Math.ceil(state.countdown_remaining)}s`;
-                canBuzz = false;
-            } else if (state.can_buzz && !state.game.current_buzzer_player_id) {
-                // Buzzer is active and no one has buzzed yet
-                buzzerSection.style.display = 'block';
-                answerSection.style.display = 'none';
-                buzzerBtn.disabled = false;
-                buzzerBtn.textContent = 'BUZZ IN';
-                buzzerBtn.classList.remove('active');
-                
-                // Show time remaining
-                if (state.game.question_start_time) {
-                    const elapsed = Math.max(0, state.game.buzzer_timeout - Math.floor((new Date() - new Date(state.game.question_start_time)) / 1000) + 3);
-                    buzzerStatus.textContent = `Time remaining: ${elapsed}s`;
-                }
-                canBuzz = true;
+                    mcOptionsList.appendChild(optionDiv);
+                });
             } else {
-                // Someone else buzzed or buzzer expired
-                buzzerSection.style.display = 'block';
-                answerSection.style.display = 'none';
-                buzzerBtn.disabled = true;
-                if (state.game.current_buzzer_player_id) {
-                    buzzerStatus.textContent = 'Someone buzzed in!';
-                } else {
-                    buzzerStatus.textContent = 'Buzzer time expired!';
-                }
-                canBuzz = false;
+                typeAnswerInput.style.display = 'block';
+                mcAnswerInput.style.display = 'none';
             }
         } else {
-            // Buzzer not active or expired
-            buzzerSection.style.display = 'none';
+            isCurrentBuzzer = false;
             answerSection.style.display = 'none';
             canBuzz = false;
+            buzzerSection.style.display = 'block';
+
+            if (state.buzz_status === 'pending') {
+                buzzerBtn.disabled = true;
+                buzzerBtn.textContent = 'BUZZ RECORDED';
+                buzzerStatus.textContent = 'Comparing synchronized press times...';
+            } else if (state.buzz_status === 'queued') {
+                buzzerBtn.disabled = true;
+                buzzerBtn.textContent = 'IN QUEUE';
+                buzzerStatus.textContent = 'You will answer if earlier buzzers are incorrect.';
+            } else if (state.countdown_remaining_ms > 0) {
+                buzzerBtn.disabled = true;
+                buzzerBtn.textContent = 'WAIT...';
+                buzzerStatus.textContent = `Buzzer opens in ${(state.countdown_remaining_ms / 1000).toFixed(1)}s`;
+            } else if (state.can_buzz) {
+                buzzerBtn.disabled = false;
+                buzzerBtn.textContent = state.game.current_buzzer_player_id ? 'BUZZ IN (JOIN QUEUE)' : 'BUZZ IN';
+                buzzerStatus.textContent = state.game.current_buzzer_player_id
+                    ? 'Someone is answering. Buzz now to join the queue.'
+                    : `Time remaining: ${(state.window_remaining_ms / 1000).toFixed(1)}s`;
+                canBuzz = true;
+            } else if (state.buzzer_expired) {
+                buzzerBtn.disabled = true;
+                buzzerBtn.textContent = 'BUZZER CLOSED';
+                buzzerStatus.textContent = `Next window opens in ${(state.reopen_remaining_ms / 1000).toFixed(1)}s`;
+            } else if (state.game.current_buzzer_player_id) {
+                buzzerBtn.disabled = true;
+                buzzerBtn.textContent = 'WAIT...';
+                buzzerStatus.textContent = 'Someone is answering.';
+            } else {
+                buzzerBtn.disabled = true;
+                buzzerBtn.textContent = 'BUZZ IN';
+                buzzerStatus.textContent = 'Waiting for the next buzzer window.';
+            }
         }
     } else {
         // No active question - show last correct player if available

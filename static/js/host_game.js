@@ -3,6 +3,7 @@ let currentBuzzerPlayerId = null;
 let lastAnswerId = null; // Track last answer to show popup only once
 let lastQuestionId = null; // Track last question ID to preserve audio
 let audioState = { currentTime: 0, wasPlaying: false }; // Preserve audio state
+let resolvingBuzz = false;
 
 document.addEventListener('DOMContentLoaded', function() {
     setupEventListeners();
@@ -227,7 +228,41 @@ function startPolling() {
     }, 500); // Poll every 500ms for near real-time updates
 }
 
+async function resolveFastestBuzz(state) {
+    if (resolvingBuzz || !state.current_question || state.game.current_buzzer_player_id ||
+        !state.buzz_candidates || state.buzz_candidates.length === 0) {
+        return;
+    }
+
+    const candidates = [...state.buzz_candidates].sort((a, b) =>
+        a.pressed_at_ms - b.pressed_at_ms ||
+        a.received_at_ms - b.received_at_ms ||
+        a.id - b.id
+    );
+    const fastest = candidates[0];
+    if (state.server_time_ms - fastest.received_at_ms < 500) return;
+
+    resolvingBuzz = true;
+    try {
+        const response = await fetch(`/host/resolve_buzz/${roomCode}`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ attempt_id: fastest.id })
+        });
+        const data = await response.json();
+        if (!response.ok || !data.success) {
+            console.error('Could not resolve buzzer:', data.error || response.statusText);
+        }
+    } catch (error) {
+        console.error('Could not resolve buzzer:', error);
+    } finally {
+        resolvingBuzz = false;
+    }
+}
+
 function updateGameState(state) {
+    resolveFastestBuzz(state);
+
     // Update question cards based on answered status
     // First, get all questions with their answered status
     if (state.questions) {
@@ -439,13 +474,15 @@ function updateGameState(state) {
                 });
             }
             
-            if (state.game.buzzer_active && state.current_question) {
+            if (state.current_question) {
                 if (state.buzzer_expired) {
-                    buzzerStatus.innerHTML = '<p>Buzzer time expired!</p>';
+                    buzzerStatus.innerHTML = `<p>Buzzer window closed. Reopening in ${(state.reopen_remaining_ms / 1000).toFixed(1)}s.</p>`;
                     buzzerStatus.className = 'buzzer-status';
                     answerSection.style.display = 'none';
                 } else if (state.buzzer_player) {
-                    buzzerStatus.innerHTML = `<p>${state.buzzer_player.name} buzzed in!</p>`;
+                    const queueCount = state.buzz_queue ? state.buzz_queue.length : 0;
+                    const queueText = queueCount ? ` (${queueCount} queued)` : '';
+                    buzzerStatus.innerHTML = `<p>${state.buzzer_player.name} buzzed in!${queueText}</p>`;
                     buzzerStatus.className = 'buzzer-status active';
                     answerSection.style.display = 'block';
                     document.getElementById('currentAnswerer').textContent = state.buzzer_player.name;
@@ -505,15 +542,31 @@ function updateGameState(state) {
                         submittedAnswerDiv.style.display = 'none';
                     }
                     
-                    if (state.countdown_remaining && state.countdown_remaining > 0) {
-                        buzzerStatus.innerHTML = `<p>Countdown: ${Math.ceil(state.countdown_remaining)}s</p>`;
+                    if (state.countdown_remaining_ms > 0) {
+                        buzzerStatus.innerHTML = `<p>Countdown: ${(state.countdown_remaining_ms / 1000).toFixed(1)}s</p>`;
+                        buzzerStatus.className = 'buzzer-status';
+                        answerSection.style.display = 'none';
+                        currentBuzzerPlayerId = null;
+                    } else if (state.buzz_candidates && state.buzz_candidates.length > 0) {
+                        buzzerStatus.innerHTML = '<p>Comparing synchronized press times...</p>';
+                        buzzerStatus.className = 'buzzer-status';
+                        answerSection.style.display = 'none';
+                        currentBuzzerPlayerId = null;
+                    } else if (state.game.buzzer_active) {
+                        const queueCount = state.buzz_queue ? state.buzz_queue.length : 0;
+                        const queueMessage = queueCount ? ` (${queueCount} waiting in queue)` : '';
+                        buzzerStatus.innerHTML = `<p>Buzzer active: ${(state.window_remaining_ms / 1000).toFixed(1)}s remaining${queueMessage}</p>`;
+                        buzzerStatus.className = 'buzzer-status active';
+                        answerSection.style.display = 'none';
+                        currentBuzzerPlayerId = null;
+                    } else if (state.buzzer_expired) {
+                        buzzerStatus.innerHTML = `<p>Buzzer closed. Reopening in ${(state.reopen_remaining_ms / 1000).toFixed(1)}s.</p>`;
                         buzzerStatus.className = 'buzzer-status';
                         answerSection.style.display = 'none';
                         currentBuzzerPlayerId = null;
                     } else {
-                        const elapsed = Math.max(0, state.game.buzzer_timeout - Math.floor((new Date() - new Date(state.game.question_start_time)) / 1000) + 3);
-                        buzzerStatus.innerHTML = `<p>Buzzer active! Time remaining: ${elapsed}s</p>`;
-                        buzzerStatus.className = 'buzzer-status active';
+                        buzzerStatus.innerHTML = '<p>Waiting for the next buzzer window...</p>';
+                        buzzerStatus.className = 'buzzer-status';
                         answerSection.style.display = 'none';
                         currentBuzzerPlayerId = null;
                     }

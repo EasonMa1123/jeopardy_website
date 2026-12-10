@@ -11,7 +11,7 @@
         <div class="dashboard-header">
             <h1>Host Dashboard</h1>
             <p>Welcome, {{ session.username }}!</p>
-            <a href="{{ url_for('host_logout') }}" class="btn btn-secondary">Logout</a>
+            <a href="{{ url_for('auth.host_logout') }}" class="btn btn-secondary">Logout</a>
         </div>
         
         <div class="games-section">
@@ -30,8 +30,8 @@
                     <p>Questions: {{ game.question_count or 0 }}</p>
                     <p>Created: {{ game.created_at }}</p>
                     <div class="game-actions">
-                        <a href="{{ url_for('host_setup', room_code=game.room_code) }}" class="btn btn-secondary">Setup Questions</a>
-                        <a href="{{ url_for('host_game', room_code=game.room_code) }}" class="btn btn-primary">Start Game</a>
+                        <a href="{{ url_for('auth.host_setup', room_code=game.room_code) }}" class="btn btn-secondary">Setup Questions</a>
+                        <a href="{{ url_for('host_game.host_game', room_code=game.room_code) }}" class="btn btn-primary">Start Game</a>
                         <button class="btn btn-danger delete-game-btn" data-game-id="{{ game.id }}">Delete Game</button>
                     </div>
                 </div>
