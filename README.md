@@ -8,7 +8,9 @@ A web-based Jeopardy game built with Python Flask backend, featuring real-time g
 - **Question Management**: Create and manage Jeopardy-style questions
 - **Player System**: Join games with room code and player name (no login required)
 - **Real-time Gameplay**: 
-  - 3-second buzzer window for players
+  - 3-second countdown followed by a 3-second buzzer window
+  - Players send server-synchronized press timestamps; the host page compares requests received within a 500ms collection window
+  - Later buzzes are queued by press time; empty buzzer windows automatically reopen
   - Answer submission and scoring
   - Leaderboard updates
 - **Google Cloud Compatible**: Uses polling instead of WebSockets for real-time updates
@@ -93,7 +95,8 @@ This application is designed to work on Google Cloud Platform without WebSockets
 
 - Passwords are stored in plain text (consider hashing for production)
 - Room codes are 6 characters
-- Buzzer timeout is 3 seconds (configurable in database)
+- Buzzer window is 3 seconds (configurable in the database); empty windows reopen after a 1-second pause
+- Keep the host game page open so it can resolve buzzer candidates
 - Questions can be marked as answered to prevent reuse
 
 ## Future Enhancements
