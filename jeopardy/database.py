@@ -1,0 +1,184 @@
+import pymysql
+
+from .config import DB_CONFIG
+
+def get_db_connection():
+    """Create and return a database connection"""
+    return pymysql.connect(**DB_CONFIG)
+
+def init_db():
+    """Initialize database tables"""
+    conn = get_db_connection()
+    try:
+        with conn.cursor() as cursor:
+            # Users table (hosts)
+            cursor.execute("""
+                CREATE TABLE IF NOT EXISTS users (
+                    id INT AUTO_INCREMENT PRIMARY KEY,
+                    username VARCHAR(50) UNIQUE NOT NULL,
+                    password VARCHAR(255) NOT NULL,
+                    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+                )
+            """)
+            
+            # Games table
+            cursor.execute("""
+                CREATE TABLE IF NOT EXISTS games (
+                    id INT AUTO_INCREMENT PRIMARY KEY,
+                    room_code VARCHAR(10) UNIQUE NOT NULL,
+                    host_id INT NOT NULL,
+                    status VARCHAR(20) DEFAULT 'waiting',
+                    current_question_id INT,
+                    question_start_time TIMESTAMP(3) NULL,
+                    buzzer_active BOOLEAN DEFAULT FALSE,
+                    buzzer_timeout INT DEFAULT 3,
+                    buzzer_opened_at TIMESTAMP(3) NULL,
+                    buzzer_round INT NOT NULL DEFAULT 1,
+                    current_buzzer_player_id INT,
+                    is_ended BOOLEAN DEFAULT FALSE,
+                    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                    FOREIGN KEY (host_id) REFERENCES users(id),
+                    INDEX idx_room_code (room_code)
+                )
+            """)
+            
+            # Add is_ended column if it doesn't exist
+            try:
+                cursor.execute("ALTER TABLE games ADD COLUMN is_ended BOOLEAN DEFAULT FALSE")
+            except:
+                pass
+            
+            # Add game_name and game_description columns if they don't exist
+            try:
+                cursor.execute("ALTER TABLE games ADD COLUMN game_name VARCHAR(255) DEFAULT NULL")
+            except:
+                pass
+            try:
+                cursor.execute("ALTER TABLE games ADD COLUMN game_description TEXT DEFAULT NULL")
+            except:
+                pass
+            cursor.execute("SHOW COLUMNS FROM games LIKE 'buzzer_reopen_time'")
+            if cursor.fetchone():
+                cursor.execute("ALTER TABLE games MODIFY COLUMN buzzer_reopen_time TIMESTAMP(3) NULL")
+            else:
+                cursor.execute("ALTER TABLE games ADD COLUMN buzzer_reopen_time TIMESTAMP(3) NULL")
+            cursor.execute("ALTER TABLE games MODIFY COLUMN question_start_time TIMESTAMP(3) NULL")
+            cursor.execute("SHOW COLUMNS FROM games LIKE 'buzzer_opened_at'")
+            if cursor.fetchone():
+                cursor.execute("ALTER TABLE games MODIFY COLUMN buzzer_opened_at TIMESTAMP(3) NULL")
+            else:
+                cursor.execute("ALTER TABLE games ADD COLUMN buzzer_opened_at TIMESTAMP(3) NULL")
+            cursor.execute("SHOW COLUMNS FROM games LIKE 'buzzer_round'")
+            if not cursor.fetchone():
+                cursor.execute("ALTER TABLE games ADD COLUMN buzzer_round INT NOT NULL DEFAULT 1")
+            try:
+                cursor.execute("ALTER TABLE games ADD COLUMN last_answered_question_id INT DEFAULT NULL")
+            except:
+                pass
+            try:
+                cursor.execute("ALTER TABLE games ADD COLUMN last_correct_player_id INT DEFAULT NULL")
+            except:
+                pass
+            
+            # Players table (temporary players in game)
+            cursor.execute("""
+                CREATE TABLE IF NOT EXISTS players (
+                    id INT AUTO_INCREMENT PRIMARY KEY,
+                    game_id INT NOT NULL,
+                    name VARCHAR(50) NOT NULL,
+                    score INT DEFAULT 0,
+                    buzzer_order INT DEFAULT 0,
+                    can_buzz BOOLEAN DEFAULT TRUE,
+                    buzzer_reopen_time TIMESTAMP(3) NULL,
+                    FOREIGN KEY (game_id) REFERENCES games(id),
+                    INDEX idx_game_id (game_id)
+                )
+            """)
+
+            # Questions table
+            cursor.execute("""
+                CREATE TABLE IF NOT EXISTS questions (
+                    id INT AUTO_INCREMENT PRIMARY KEY,
+                    game_id INT NOT NULL,
+                    category VARCHAR(100) NOT NULL,
+                    value INT NOT NULL,
+                    question_text TEXT NOT NULL,
+                    answer TEXT NOT NULL,
+                    question_type VARCHAR(20) DEFAULT 'type_answer',
+                    options TEXT,
+                    correct_option_index INT DEFAULT 0,
+                    is_answered BOOLEAN DEFAULT FALSE,
+                    answered_by_player_id INT,
+                    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                    FOREIGN KEY (game_id) REFERENCES games(id),
+                    FOREIGN KEY (answered_by_player_id) REFERENCES players(id)
+                )
+            """)
+            
+            # Add correct_option_index column if it doesn't exist
+            try:
+                cursor.execute("ALTER TABLE questions ADD COLUMN correct_option_index INT DEFAULT 0")
+            except:
+                pass
+            
+            # Add new columns if they don't exist (for existing databases)
+            try:
+                cursor.execute("ALTER TABLE questions ADD COLUMN question_type VARCHAR(20) DEFAULT 'type_answer'")
+            except:
+                pass
+            try:
+                cursor.execute("ALTER TABLE questions ADD COLUMN options TEXT")
+            except:
+                pass
+            try:
+                cursor.execute("ALTER TABLE questions ADD COLUMN answered_by_player_id INT")
+            except:
+                pass
+            try:
+                cursor.execute("ALTER TABLE questions ADD COLUMN image_path VARCHAR(255)")
+            except:
+                pass
+            try:
+                cursor.execute("ALTER TABLE questions ADD COLUMN audio_path VARCHAR(255)")
+            except:
+                pass
+            
+            # Add buzzer_reopen_time column if it doesn't exist
+            cursor.execute("SHOW COLUMNS FROM players LIKE 'buzzer_reopen_time'")
+            if cursor.fetchone():
+                cursor.execute("ALTER TABLE players MODIFY COLUMN buzzer_reopen_time TIMESTAMP(3) NULL")
+            else:
+                cursor.execute("ALTER TABLE players ADD COLUMN buzzer_reopen_time TIMESTAMP(3) NULL")
+            
+            # Answers table (track answer attempts)
+            cursor.execute("""
+                CREATE TABLE IF NOT EXISTS answers (
+                    id INT AUTO_INCREMENT PRIMARY KEY,
+                    question_id INT NOT NULL,
+                    player_id INT NOT NULL,
+                    answer_text TEXT NOT NULL,
+                    is_correct BOOLEAN DEFAULT FALSE,
+                    answered_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                    FOREIGN KEY (question_id) REFERENCES questions(id),
+                    FOREIGN KEY (player_id) REFERENCES players(id)
+                )
+            """)
+
+            cursor.execute("""
+                CREATE TABLE IF NOT EXISTS buzz_attempts (
+                    id BIGINT AUTO_INCREMENT PRIMARY KEY,
+                    game_id INT NOT NULL,
+                    question_id INT NOT NULL,
+                    round_number INT NOT NULL,
+                    player_id INT NOT NULL,
+                    pressed_at_ms BIGINT NOT NULL,
+                    received_at_ms BIGINT NOT NULL,
+                    status VARCHAR(16) NOT NULL DEFAULT 'pending',
+                    UNIQUE KEY uq_buzz_attempt_round_player (question_id, round_number, player_id),
+                    INDEX idx_buzz_attempt_order (question_id, round_number, status, pressed_at_ms, received_at_ms, id)
+                )
+            """)
+            
+            conn.commit()
+    finally:
+        conn.close()
