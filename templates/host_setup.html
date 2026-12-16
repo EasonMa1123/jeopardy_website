@@ -16,7 +16,7 @@
                 <button id="importQuestionsBtn" class="btn btn-secondary">Import Questions</button>
                 <input type="file" id="importQuestionsFile" accept=".json" style="display: none;">
                 <a href="{{ url_for('auth.host_dashboard') }}" class="btn btn-secondary">Back to Dashboard</a>
-                <a href="{{ url_for('host_game.host_game', room_code=game.room_code) }}" class="btn btn-primary">Start Game</a>
+                <a href="{{ url_for('host_game.host_game', room_code=game.room_code) }}" id="startGameBtn" class="btn btn-primary">Start Game</a>
             </div>
         </div>
         
@@ -25,14 +25,19 @@
                 <h2>Questions</h2>
                 <button id="addQuestionBtn" class="btn btn-primary">Add Question</button>
                 <div id="questionsGrid" class="questions-grid">
+                    {% set categories = [] %}
                     {% for question in questions %}
-                    <div class="question-card" data-question-id="{{ question.id }}" style="cursor: pointer;" title="Click to edit">
-                        <div class="question-category">{{ question.category }}</div>
-                        <div class="question-value">${{ question.value }}</div>
-                        <div class="question-type-badge">{{ 'MC' if question.question_type == 'multiple_choice' else 'Type' }}</div>
-                        <button class="delete-question-btn" data-question-id="{{ question.id }}" onclick="event.stopPropagation();">Delete</button>
-                    </div>
-                    {% endfor %}
+                        {% if question.category not in categories %}
+                            {% set _ = categories.append(question.category) %}
+                        {% endif %}
+                        <div class="question-card" data-question-id="{{ question.id }}" data-category="{{ question.category }}" style="cursor: pointer;" title="Click to edit">
+                            <div class="question-category">{{ question.category }}</div>
+                            <div class="question-value">${{ question.value }}</div>
+                            <div class="question-type-badge">{{ 'MC' if question.question_type == 'multiple_choice' else 'Type' }}</div>
+                            <div class="question-preview" style="font-size: 0.9rem; color: #ccc; margin-top: 8px; overflow: hidden; text-overflow: ellipsis; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical;">{{ question.question_text }}</div>
+                            <button class="delete-question-btn" data-question-id="{{ question.id }}" onclick="event.stopPropagation();">Delete</button>
+                        </div>
+                    endfor
                 </div>
             </div>
         </div>
@@ -47,11 +52,16 @@
                 <input type="hidden" id="editQuestionId" value="">
                 <div class="form-group">
                     <label for="category">Category:</label>
-                    <input type="text" id="category" name="category" required>
+                    <input type="text" id="category" name="category" list="categoryList" required>
+                    <datalist id="categoryList">
+                        {% for cat in categories %}
+                        <option value="{{ cat }}">
+                        {% endfor %}
+                    </datalist>
                 </div>
                 <div class="form-group">
                     <label for="value">Value ($):</label>
-                    <input type="number" id="value" name="value" min="100" step="10" required>
+                    <input type="number" id="value" name="value" min="1" max="10000" step="10" required>
                 </div>
                 <div class="form-group">
                     <label for="question_type">Question Type:</label>
@@ -66,7 +76,7 @@
                 </div>
                 <div id="mcOptionsSection" style="display: none;">
                     <div class="form-group">
-                        <label>Options (one per line, first one is correct):</label>
+                        <label>Options (2-6 options, one per line, first one is correct):</label>
                         <textarea id="mcOptions" name="mcOptions" rows="4" placeholder="Option 1 (correct)&#10;Option 2&#10;Option 3&#10;Option 4"></textarea>
                     </div>
                 </div>
@@ -75,6 +85,10 @@
                         <label for="answer">Answer:</label>
                         <input type="text" id="answer" name="answer" required>
                     </div>
+                </div>
+                <div class="form-group">
+                    <label for="alternate_answers">Also accept (separate with |):</label>
+                    <input type="text" id="alternate_answers" name="alternate_answers" placeholder="Ancient Egyptians | Egypt">
                 </div>
                 <div class="form-group">
                     <label for="image_file">Image (optional):</label>
@@ -105,4 +119,3 @@
     <script src="{{ url_for('static', filename='js/host_setup.js') }}"></script>
 </body>
 </html>
-

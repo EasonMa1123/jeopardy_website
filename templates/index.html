@@ -9,11 +9,13 @@
 <body>
     <div class="container">
         <h1>Welcome to Jeopardy!</h1>
+        <p class="role-desc">Hosts can create games, manage custom questions, and control the live game board.</p>
+        <p class="role-desc">Players can join active game rooms with a room code to buzz in and answer questions.</p>
         <div class="button-group">
             <a href="{{ url_for('auth.host_login') }}" class="btn btn-primary">Host Login</a>
-            <a href="{{ url_for('player.player_join') }}" class="btn btn-secondary">Join as Player</a>
+            <a href="{{ url_for('auth.host_register') }}" class="btn btn-secondary">Register</a>
+            <a href="{{ url_for('player.player_join') }}" class="btn btn-accent">Join Game</a>
         </div>
     </div>
 </body>
 </html>
-

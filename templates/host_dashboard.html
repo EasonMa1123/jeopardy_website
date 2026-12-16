@@ -19,23 +19,27 @@
             <button id="createGameBtn" class="btn btn-primary">Create New Game</button>
             
             <div id="gamesList" class="games-list">
-                {% for game in games %}
-                <div class="game-card">
-                    <h3>{% if game.game_name %}{{ game.game_name }}{% else %}Room: {{ game.room_code }}{% endif %}</h3>
-                    {% if game.game_description %}
-                    <p class="game-description">{{ game.game_description }}</p>
-                    {% endif %}
-                    <p><strong>Room Code:</strong> {{ game.room_code }}</p>
-                    <p>Status: {{ game.status }}</p>
-                    <p>Questions: {{ game.question_count or 0 }}</p>
-                    <p>Created: {{ game.created_at }}</p>
-                    <div class="game-actions">
-                        <a href="{{ url_for('auth.host_setup', room_code=game.room_code) }}" class="btn btn-secondary">Setup Questions</a>
-                        <a href="{{ url_for('host_game.host_game', room_code=game.room_code) }}" class="btn btn-primary">Start Game</a>
-                        <button class="btn btn-danger delete-game-btn" data-game-id="{{ game.id }}">Delete Game</button>
+                {% if games %}
+                    {% for game in games %}
+                    <div class="game-card">
+                        <h3>{% if game.game_name %}{{ game.game_name }}{% else %}Room: {{ game.room_code }}{% endif %}</h3>
+                        {% if game.game_description %}
+                        <p class="game-description">{{ game.game_description }}</p>
+                        {% endif %}
+                        <p><strong>Room Code:</strong> {{ game.room_code }}</p>
+                        <p>Status: {{ game.status }}</p>
+                        <p>Questions: {{ game.question_count or 0 }}</p>
+                        <p>Created: {{ game.created_at }}</p>
+                        <div class="game-actions">
+                            <a href="{{ url_for('auth.host_setup', room_code=game.room_code) }}" class="btn btn-secondary">Setup Questions</a>
+                            <a href="{{ url_for('host_game.host_game', room_code=game.room_code) }}" class="btn btn-primary">Start Game</a>
+                            <button class="btn btn-danger delete-game-btn" data-game-id="{{ game.id }}">Delete Game</button>
+                        </div>
                     </div>
-                </div>
-                {% endfor %}
+                    {% endfor %}
+                {% else %}
+                    <p class="empty-state">No games created yet. Click "Create New Game" to get started!</p>
+                {% endif %}
             </div>
         </div>
     </div>
@@ -43,4 +47,3 @@
     <script src="{{ url_for('static', filename='js/host_dashboard.js') }}"></script>
 </body>
 </html>
-
