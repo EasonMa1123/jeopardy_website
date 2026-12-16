@@ -3,19 +3,66 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Jeopardy Game</title>
+    <title>Jeopardy! - Live Trivia Game Show</title>
     <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
 </head>
-<body>
-    <div class="container">
-        <h1>Welcome to Jeopardy!</h1>
-        <p class="role-desc">Hosts can create games, manage custom questions, and control the live game board.</p>
-        <p class="role-desc">Players can join active game rooms with a room code to buzz in and answer questions.</p>
-        <div class="button-group">
-            <a href="{{ url_for('auth.host_login') }}" class="btn btn-primary">Host Login</a>
-            <a href="{{ url_for('auth.host_register') }}" class="btn btn-secondary">Register</a>
-            <a href="{{ url_for('player.player_join') }}" class="btn btn-accent">Join Game</a>
+<body class="home">
+    <header class="home-header">
+        <div class="home-hero">
+            <p class="home-eyebrow">The Ultimate Live Trivia Experience</p>
+            <h1 class="home-title">JEOPARDY!</h1>
+            <p class="home-subtitle">Host custom board games or join an active game room instantly.</p>
         </div>
-    </div>
+    </header>
+
+    <main class="home-main">
+        <div class="home-actions-grid">
+            <section class="home-card" aria-labelledby="host-heading">
+                <div>
+                    <h2 id="host-heading" class="home-card-title">Host a Game</h2>
+                    <p class="home-card-desc">Create custom question boards, control the game flow, and host live sessions for your players.</p>
+                </div>
+                <div class="home-card-buttons">
+                    <a href="{{ url_for('auth.host_login') }}" class="btn btn-primary home-btn">Host Login</a>
+                    <a href="{{ url_for('auth.host_register') }}" class="btn btn-secondary home-btn">Register Host Account</a>
+                </div>
+            </section>
+
+            <section class="home-card home-card-accent" aria-labelledby="join-heading">
+                <div>
+                    <h2 id="join-heading" class="home-card-title">Join a Game</h2>
+                    <p class="home-card-desc">Have a room code from your host? Enter the room, select your display name, and buzz in to score points.</p>
+                </div>
+                <div class="home-card-buttons">
+                    <a href="{{ url_for('player.player_join') }}" class="btn btn-accent home-btn">Join Game</a>
+                </div>
+            </section>
+        </div>
+
+        <section class="home-how" aria-labelledby="how-heading">
+            <h2 id="how-heading" class="home-how-title">How It Works</h2>
+            <div class="home-steps">
+                <article class="home-step">
+                    <div class="home-step-num" aria-hidden="true">1</div>
+                    <h3 class="home-step-heading">Host Creates Game</h3>
+                    <p class="home-step-text">Host sets up categories, questions, and point values for the board.</p>
+                </article>
+                <article class="home-step">
+                    <div class="home-step-num" aria-hidden="true">2</div>
+                    <h3 class="home-step-heading">Players Join Room</h3>
+                    <p class="home-step-text">Players enter the unique room code on their mobile device or browser.</p>
+                </article>
+                <article class="home-step">
+                    <div class="home-step-num" aria-hidden="true">3</div>
+                    <h3 class="home-step-heading">Buzz In &amp; Score</h3>
+                    <p class="home-step-text">Race to buzz in first, submit correct answers, and top the leaderboard.</p>
+                </article>
+            </div>
+        </section>
+    </main>
+
+    <footer class="home-footer">
+        <p class="home-footer-text">&copy; Jeopardy! Game Night. Built for live multiplayer fun.</p>
+    </footer>
 </body>
 </html>
