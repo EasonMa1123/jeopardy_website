@@ -694,3 +694,79 @@ body:not(.home) {
   width: 100%;
   margin-top: 10px;
 }
+
+/* Contrast fixes from screenshots (16 Dec 2026) */
+/* --- Global & Form / Login / Register / Join / Setup Theme Fixes --- */
+body:not(.home) {
+    background: radial-gradient(circle at center, #060CE9 0%, #020224 100%) !important;
+    color: #ffffff !important;
+}
+
+.login-box, .auth-container, .card, .panel, .setup-layout, .dashboard-header, .games-section, .questions-section, .game-config-panel {
+    background: #020224 !important;
+    border: 2px solid #ffcc00 !important;
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.6) !important;
+    color: #ffffff !important;
+}
+
+.login-box a:not(.btn), .card a:not(.btn), a:not(.btn) {
+    color: #ffcc00 !important;
+    text-decoration: underline;
+    text-underline-offset: 3px;
+}
+.login-box a:not(.btn):hover, a:not(.btn):hover, a:not(.btn):focus-visible {
+    color: #fff68f !important;
+}
+
+/* --- Dashboard & Game Cards --- */
+.dashboard-header {
+    padding: 2rem !important;
+    border-radius: 8px;
+    margin-bottom: 2rem;
+}
+
+.dashboard-header h1, .dashboard-header h2, .games-section h2 {
+    color: #ffcc00 !important;
+}
+
+.dashboard-header p, .dashboard-header .welcome-text {
+    color: #e0e0e0 !important;
+}
+
+.games-section {
+    padding: 1.5rem !important;
+    border-radius: 8px;
+}
+
+.game-card {
+    background: #060CE9 !important;
+    border: 1px solid #ffcc00 !important;
+    color: #ffffff !important;
+    border-radius: 8px;
+    padding: 1.5rem;
+}
+
+.game-card h3 {
+    color: #ffcc00 !important;
+}
+
+.game-card p, .game-card .game-description, .game-card span {
+    color: #e0e0e0 !important;
+}
+
+/* --- Modals & Popups --- */
+.modal-content, .question-modal-content {
+    background: #020224 !important;
+    border: 2px solid #ffcc00 !important;
+    color: #ffffff !important;
+}
+
+.modal-content h2, .question-modal-content h2, .modal-header h2 {
+    color: #ffcc00 !important;
+}
+
+.answer-history, .answer-history-item {
+    background: #060CE9 !important;
+    color: #ffffff !important;
+    border: 1px solid #ffcc00 !important;
+}
