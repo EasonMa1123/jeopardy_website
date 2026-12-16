@@ -325,6 +325,10 @@ def get_question(question_id):
                     question['options_list'] = json.loads(question['options'])
                 except Exception:
                     question['options_list'] = []
+            if request.args.get('view') == 'audience':
+                question.pop('answer', None)
+                question.pop('alternate_answers', None)
+                question.pop('correct_option_index', None)
             
             return jsonify({'success': True, 'question': question})
     finally:

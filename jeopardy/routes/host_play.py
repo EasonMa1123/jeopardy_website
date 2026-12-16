@@ -337,6 +337,10 @@ def host_game_state(room_code):
                         current_question['options_list'] = json.loads(current_question['options'])
                     except Exception:
                         current_question['options_list'] = []
+                if current_question and not current_question.get('is_answered'):
+                    current_question.pop('answer', None)
+                    current_question.pop('alternate_answers', None)
+                    current_question.pop('correct_option_index', None)
 
             # Get active players explicit columns ranked score DESC, buzzer_order
             cursor.execute("""
