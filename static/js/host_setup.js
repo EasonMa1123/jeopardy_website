@@ -165,6 +165,7 @@ function setupEventListeners() {
     const questionTypeSelect = document.getElementById('question_type');
     const mcOptionsSection = document.getElementById('mcOptionsSection');
     const typeAnswerSection = document.getElementById('typeAnswerSection');
+    const alternateAnswersSection = document.getElementById('alternateAnswersSection');
     const answerInput = document.getElementById('answer');
     const mcOptionsInput = document.getElementById('mcOptions');
     const editQuestionIdInput = document.getElementById('editQuestionId');
@@ -187,11 +188,13 @@ function setupEventListeners() {
         if (this.value === 'multiple_choice') {
             mcOptionsSection.style.display = 'block';
             typeAnswerSection.style.display = 'none';
+            if (alternateAnswersSection) alternateAnswersSection.style.display = 'none';
             answerInput.removeAttribute('required');
             mcOptionsInput.setAttribute('required', 'required');
         } else {
             mcOptionsSection.style.display = 'none';
             typeAnswerSection.style.display = 'block';
+            if (alternateAnswersSection) alternateAnswersSection.style.display = 'block';
             mcOptionsInput.removeAttribute('required');
             answerInput.setAttribute('required', 'required');
         }
@@ -409,7 +412,7 @@ function setupEventListeners() {
         formData.append('answer', answer);
         formData.append('question_type', questionType);
         formData.append('options', options);
-        formData.append('alternate_answers', document.getElementById('alternate_answers').value.trim());
+        formData.append('alternate_answers', questionType === 'multiple_choice' ? '' : document.getElementById('alternate_answers').value.trim());
         
         if (imageFileInput.files[0]) {
             formData.append('image_file', imageFileInput.files[0]);

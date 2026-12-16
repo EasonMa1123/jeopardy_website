@@ -61,7 +61,7 @@
                 </div>
                 <div class="form-group">
                     <label for="value">Value ($):</label>
-                    <input type="number" id="value" name="value" min="1" max="10000" step="10" required>
+                    <input type="number" id="value" name="value" min="1" max="10000" step="1" placeholder="100" required>
                 </div>
                 <div class="form-group">
                     <label for="question_type">Question Type:</label>
@@ -86,7 +86,7 @@
                         <input type="text" id="answer" name="answer" required>
                     </div>
                 </div>
-                <div class="form-group">
+                <div class="form-group" id="alternateAnswersSection">
                     <label for="alternate_answers">Also accept (separate with |):</label>
                     <input type="text" id="alternate_answers" name="alternate_answers" placeholder="Ancient Egyptians | Egypt">
                 </div>

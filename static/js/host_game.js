@@ -244,7 +244,7 @@ async function showQuestionPopup(questionId) {
     const modalContent = document.getElementById('questionModalContent');
 
     try {
-        const response = await fetch(`/host/get_question/${questionId}`);
+        const response = await fetch(`/host/get_question/${questionId}?view=audience`);
         const data = await response.json();
 
         if (data.success) {
@@ -255,8 +255,7 @@ async function showQuestionPopup(questionId) {
                 const labels = ['A', 'B', 'C', 'D', 'E', 'F'];
                 optionsHtml = '<div class="mc-options-display"><p><strong>Options:</strong></p>';
                 question.options_list.forEach((option, index) => {
-                    const isCorrect = (question.correct_option_index === index);
-                    const labelStr = `${labels[index]}. ${escapeHtml(option)}${isCorrect ? ' <strong>(correct)</strong>' : ''}`;
+                    const labelStr = `${labels[index]}. ${escapeHtml(option)}`;
                     optionsHtml += `<div class="mc-option-display">${labelStr}</div>`;
                 });
                 optionsHtml += '</div>';
@@ -273,24 +272,14 @@ async function showQuestionPopup(questionId) {
                 audioHtml = `<div class="question-media"><audio controls style="width: 100%; margin: 10px 0;"><source src="/uploads/${escapeHtml(question.audio_path)}" type="audio/mpeg">Your browser does not support the audio element.</audio></div>`;
             }
 
-            let altAnsHtml = '';
-            if (question.alternate_answers) {
-                altAnsHtml = `<div style="font-size:0.9rem; color:#666;"><strong>Alternates:</strong> ${escapeHtml(question.alternate_answers)}</div>`;
-            }
-
             modalContent.innerHTML = `
                 <h2>${escapeHtml(category)} - $${escapeHtml(value)}</h2>
                 <div class="question-text-large">${escapeHtml(question.question_text)}</div>
                 ${imageHtml}
                 ${audioHtml}
                 ${optionsHtml}
-                <div id="answerDisplay" style="display: none;">
-                    <div class="answer-text-large"><strong>Answer:</strong> ${escapeHtml(question.answer)}</div>
-                    ${altAnsHtml}
-                </div>
                 <div class="question-popup-actions">
                     <button id="startQuestionBtn" class="btn btn-primary">Start Question</button>
-                    <button id="showAnswerBtn" class="btn btn-secondary">Show Answer</button>
                 </div>
             `;
 
@@ -299,10 +288,6 @@ async function showQuestionPopup(questionId) {
             document.getElementById('startQuestionBtn').addEventListener('click', async () => {
                 await startQuestion(questionId);
                 modal.style.display = 'none';
-            });
-
-            document.getElementById('showAnswerBtn').addEventListener('click', () => {
-                document.getElementById('answerDisplay').style.display = 'block';
             });
         } else {
             alert('Error loading question: ' + (data.error || 'Unknown error'));
@@ -442,8 +427,7 @@ function updateGameState(state) {
             const labels = ['A', 'B', 'C', 'D', 'E', 'F'];
             mcHtml = '<div class="mc-options-preview" style="margin: 10px 0;">';
             question.options_list.forEach((opt, idx) => {
-                const isCorrect = (question.correct_option_index === idx);
-                mcHtml += `<div style="font-weight: ${isCorrect ? 'bold' : 'normal'}">${labels[idx]}. ${escapeHtml(opt)}${isCorrect ? ' (correct)' : ''}</div>`;
+                mcHtml += `<div class="mc-option-display">${labels[idx]}. ${escapeHtml(opt)}</div>`;
             });
             mcHtml += '</div>';
         }
