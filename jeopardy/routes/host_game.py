@@ -1,3 +1,6 @@
+import json
+import secrets
+import pymysql
 from flask import Blueprint, jsonify, redirect, render_template, request, session, url_for
 
 from ..buzzer import _server_time_ms
@@ -5,7 +8,6 @@ from ..common import host_login_required
 from ..database import get_db_connection
 
 bp = Blueprint("host_game", __name__)
-
 
 
 @bp.route('/host/game/<room_code>')
@@ -16,7 +18,7 @@ def host_game(room_code):
         with conn.cursor() as cursor:
             cursor.execute("""
                 SELECT g.*, 
-                       (SELECT COUNT(*) FROM players WHERE game_id = g.id) as player_count
+                       (SELECT COUNT(*) FROM players WHERE game_id = g.id AND is_active = TRUE) as player_count
                 FROM games g WHERE g.room_code = %s AND g.host_id = %s
             """, (room_code, session['host_id']))
             game = cursor.fetchone()
@@ -41,9 +43,12 @@ def host_game(room_code):
                     questions_by_category[category] = []
                 questions_by_category[category].append(question)
             
-            # Get players
+            # Get explicit player columns ranked score DESC, active only
             cursor.execute("""
-                SELECT * FROM players WHERE game_id = %s ORDER BY buzzer_order
+                SELECT id, name, score, buzzer_order, can_buzz, last_seen_ms, is_active 
+                FROM players 
+                WHERE game_id = %s AND is_active = TRUE 
+                ORDER BY score DESC, buzzer_order ASC
             """, (game['id'],))
             players = cursor.fetchall()
             
@@ -53,10 +58,9 @@ def host_game(room_code):
                 cursor.execute("SELECT * FROM questions WHERE id = %s", (game['current_question_id'],))
                 current_question = cursor.fetchone()
                 if current_question and current_question.get('options'):
-                    import json
                     try:
                         current_question['options_list'] = json.loads(current_question['options'])
-                    except:
+                    except Exception:
                         current_question['options_list'] = []
             
     finally:
@@ -69,31 +73,43 @@ def host_game(room_code):
 @bp.route('/host/create_game', methods=['POST'])
 @host_login_required
 def create_game():
-    data = request.json
-    game_name = data.get('game_name', '').strip() or None
-    game_description = data.get('game_description', '').strip() or None
-    
-    # Generate 6-digit room code when game is created
-    import random
-    room_code = f"{random.randint(100000, 999999):06d}"
+    data = request.get_json(silent=True) or {}
+    game_name = data.get('game_name', '')
+    if isinstance(game_name, str):
+        game_name = game_name.strip() or None
+    else:
+        game_name = None
+
+    game_description = data.get('game_description', '')
+    if isinstance(game_description, str):
+        game_description = game_description.strip() or None
+    else:
+        game_description = None
     
     conn = get_db_connection()
     try:
         with conn.cursor() as cursor:
-            # Ensure uniqueness by checking if code exists
-            max_attempts = 10
-            for attempt in range(max_attempts):
-                cursor.execute("SELECT id FROM games WHERE room_code = %s", (room_code,))
-                if not cursor.fetchone():
+            success = False
+            room_code = None
+            game_id = None
+            for _ in range(20):
+                code = f"{secrets.randbelow(900000) + 100000:06d}"
+                try:
+                    cursor.execute("""
+                        INSERT INTO games (room_code, host_id, game_name, game_description) 
+                        VALUES (%s, %s, %s, %s)
+                    """, (code, session['host_id'], game_name, game_description))
+                    conn.commit()
+                    game_id = cursor.lastrowid
+                    room_code = code
+                    success = True
                     break
-                room_code = f"{random.randint(100000, 999999):06d}"
+                except pymysql.IntegrityError:
+                    conn.rollback()
+                    continue
             
-            cursor.execute("""
-                INSERT INTO games (room_code, host_id, game_name, game_description) 
-                VALUES (%s, %s, %s, %s)
-            """, (room_code, session['host_id'], game_name, game_description))
-            conn.commit()
-            game_id = cursor.lastrowid
+            if not success:
+                return jsonify({'success': False, 'error': 'Could not generate unique room code'}), 500
     finally:
         conn.close()
     
@@ -136,19 +152,21 @@ def end_game(game_id):
             if not cursor.fetchone():
                 return jsonify({'success': False, 'error': 'Unauthorized'}), 403
             
-            # Mark game as ended and clear current question
+            # Mark game as ended, set status='finished', clear current question and deadline
             cursor.execute("""
                 UPDATE games 
                 SET is_ended = TRUE, 
+                    status = 'finished',
                     current_question_id = NULL,
-                question_start_time = NULL,
-                question_start_time_ms = NULL,
+                    question_start_time = NULL,
+                    question_start_time_ms = NULL,
                     buzzer_active = FALSE,
                     buzzer_opened_at = NULL,
                     buzzer_opened_at_ms = NULL,
                     buzzer_reopen_time = NULL,
                     buzzer_reopen_time_ms = NULL,
-                    current_buzzer_player_id = NULL
+                    current_buzzer_player_id = NULL,
+                    answer_deadline_ms = NULL
                 WHERE id = %s
             """, (game_id,))
             conn.commit()
@@ -168,11 +186,6 @@ def restart_game(game_id):
                          (game_id, session['host_id']))
             if not cursor.fetchone():
                 return jsonify({'success': False, 'error': 'Unauthorized'}), 403
-            
-            # Reset all player scores
-            cursor.execute("""
-                UPDATE players SET score = 0 WHERE game_id = %s
-            """, (game_id,))
             
             # Reset all question answers
             cursor.execute("""
@@ -194,36 +207,40 @@ def restart_game(game_id):
                 DELETE FROM players WHERE game_id = %s
             """, (game_id,))
             
-            # Generate new 6-digit room code on restart
-            import random
-            new_room_code = f"{random.randint(100000, 999999):06d}"
-            # Ensure uniqueness by checking if code exists
-            max_attempts = 10
-            for attempt in range(max_attempts):
-                cursor.execute("SELECT id FROM games WHERE room_code = %s AND id != %s", (new_room_code, game_id))
-                if not cursor.fetchone():
+            success = False
+            for _ in range(20):
+                new_room_code = f"{secrets.randbelow(900000) + 100000:06d}"
+                try:
+                    cursor.execute("""
+                        UPDATE games 
+                        SET is_ended = FALSE,
+                            status = 'waiting',
+                            joining_locked = FALSE,
+                            current_question_id = NULL,
+                            buzzer_active = FALSE,
+                            buzzer_opened_at = NULL,
+                            buzzer_opened_at_ms = NULL,
+                            buzzer_round = 1,
+                            current_buzzer_player_id = NULL,
+                            question_start_time = NULL,
+                            question_start_time_ms = NULL,
+                            buzzer_reopen_time = NULL,
+                            buzzer_reopen_time_ms = NULL,
+                            answer_deadline_ms = NULL,
+                            last_answered_question_id = NULL,
+                            last_correct_player_id = NULL,
+                            room_code = %s
+                        WHERE id = %s
+                    """, (new_room_code, game_id))
+                    conn.commit()
+                    success = True
                     break
-                new_room_code = f"{random.randint(100000, 999999):06d}"
-            
-            # Reset game state and regenerate room code
-            cursor.execute("""
-                UPDATE games 
-                SET is_ended = FALSE,
-                    current_question_id = NULL,
-                    buzzer_active = FALSE,
-                    buzzer_opened_at = NULL,
-                    buzzer_opened_at_ms = NULL,
-                    buzzer_round = 1,
-                    current_buzzer_player_id = NULL,
-                    question_start_time = NULL,
-                    question_start_time_ms = NULL,
-                    buzzer_reopen_time = NULL,
-                    buzzer_reopen_time_ms = NULL,
-                    room_code = %s
-                WHERE id = %s
-            """, (new_room_code, game_id))
-            
-            conn.commit()
+                except pymysql.IntegrityError:
+                    conn.rollback()
+                    continue
+
+            if not success:
+                return jsonify({'success': False, 'error': 'Could not generate unique room code'}), 500
     finally:
         conn.close()
     
@@ -232,15 +249,17 @@ def restart_game(game_id):
 @bp.route('/host/start_question', methods=['POST'])
 @host_login_required
 def start_question():
-    data = request.json
+    data = request.get_json(silent=True) or {}
     question_id = data.get('question_id')
+    if not question_id:
+        return jsonify({'success': False, 'error': 'Invalid question_id'}), 400
     
     conn = get_db_connection()
     try:
         with conn.cursor() as cursor:
             # Get question and verify ownership
             cursor.execute("""
-                SELECT q.*, g.id as game_id, g.room_code 
+                SELECT q.*, g.id as game_id, g.room_code, g.is_ended, g.current_question_id as game_current_question_id
                 FROM questions q 
                 JOIN games g ON q.game_id = g.id 
                 WHERE q.id = %s AND g.host_id = %s
@@ -250,62 +269,43 @@ def start_question():
             if not question:
                 return jsonify({'success': False, 'error': 'Question not found'}), 404
 
+            if question.get('is_ended'):
+                return jsonify({'success': False, 'error': 'Game has ended'}), 400
+
+            if question.get('is_answered'):
+                return jsonify({'success': False, 'error': 'Question is already answered'}), 400
+
+            if question.get('game_current_question_id') is not None:
+                return jsonify({'success': False, 'error': 'A question is already active'}), 400
+
             cursor.execute("DELETE FROM buzz_attempts WHERE question_id = %s", (question_id,))
             
             # Reset all players' buzzer status (they can all buzz after countdown)
-            # Set can_buzz to TRUE and clear buzzer_reopen_time so they can buzz after countdown
             cursor.execute("""
                 UPDATE players
                 SET can_buzz = TRUE, buzzer_reopen_time = NULL, buzzer_reopen_time_ms = NULL
                 WHERE game_id = %s
             """, (question['game_id'],))
             
-            # Update game state - start with buzzer inactive for countdown
-            # Room code stays the same (generated when game was created, only changes on restart)
-            # Try to include last_answered_question_id, but handle if column doesn't exist
             question_start_time_ms = _server_time_ms()
-            try:
-                cursor.execute("""
-                    UPDATE games 
-                    SET current_question_id = %s, 
-                        question_start_time = NOW(),
-                        question_start_time_ms = %s,
-                        buzzer_active = FALSE,
-                        buzzer_opened_at = NULL,
-                        buzzer_opened_at_ms = NULL,
-                        buzzer_round = 1,
-                        buzzer_reopen_time = NULL,
-                        buzzer_reopen_time_ms = NULL,
-                        current_buzzer_player_id = NULL,
-                        last_answered_question_id = NULL
-                    WHERE id = %s
-                """, (question_id, question_start_time_ms, question['game_id']))
-            except Exception as e:
-                # If column doesn't exist, try without it
-                if "Unknown column 'last_answered_question_id'" in str(e):
-                    cursor.execute("""
-                        UPDATE games 
-                        SET current_question_id = %s, 
-                            question_start_time = NOW(),
-                            question_start_time_ms = %s,
-                            buzzer_active = FALSE,
-                            buzzer_opened_at = NULL,
-                            buzzer_opened_at_ms = NULL,
-                            buzzer_round = 1,
-                            buzzer_reopen_time = NULL,
-                            buzzer_reopen_time_ms = NULL,
-                            current_buzzer_player_id = NULL
-                        WHERE id = %s
-                    """, (question_id, question_start_time_ms, question['game_id']))
-                    # Try to add the column for future use
-                    try:
-                        cursor.execute("ALTER TABLE games ADD COLUMN last_answered_question_id INT DEFAULT NULL")
-                    except:
-                        pass
-                else:
-                    raise
-            
-            # Enable buzzer after 3 seconds (handled by polling)
+            cursor.execute("""
+                UPDATE games 
+                SET status = 'in_progress',
+                    current_question_id = %s, 
+                    question_start_time = NOW(),
+                    question_start_time_ms = %s,
+                    buzzer_active = FALSE,
+                    buzzer_opened_at = NULL,
+                    buzzer_opened_at_ms = NULL,
+                    buzzer_round = 1,
+                    buzzer_reopen_time = NULL,
+                    buzzer_reopen_time_ms = NULL,
+                    current_buzzer_player_id = NULL,
+                    answer_deadline_ms = NULL,
+                    last_correct_player_id = NULL,
+                    last_answered_question_id = NULL
+                WHERE id = %s
+            """, (question_id, question_start_time_ms, question['game_id']))
             
             conn.commit()
     finally:

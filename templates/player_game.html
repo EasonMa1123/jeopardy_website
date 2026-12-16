@@ -14,23 +14,30 @@
             <h2>Player: {{ player_name }}</h2>
         </div>
         
+        <div id="feedbackBanner" aria-live="polite" style="display: none;"></div>
+
         <div class="player-layout">
             <div class="main-content">
                 <div class="current-question-section">
                     <h2>Current Question</h2>
                     <div id="currentQuestionDisplay">
-                        <p>Waiting for host to start a question...</p>
+                        <div class="waiting-box" style="text-align: center; padding: 20px;">
+                            <p>Waiting for host to start a question...</p>
+                            <p class="how-to-line" style="color: #6c757d; font-style: italic; margin-top: 10px;">
+                                Buzz when the button turns green. Wrong answers don't deduct points.
+                            </p>
+                        </div>
                     </div>
                     
                     <div id="buzzerSection" style="display: none;">
-                        <button id="buzzerBtn" class="buzzer-button" disabled>BUZZ IN</button>
-                        <div id="buzzerStatus"></div>
+                        <button id="buzzerBtn" class="buzzer-button" disabled style="background-color: #6c757d; color: #ffffff;">BUZZ IN</button>
+                        <div id="buzzerStatus" aria-live="polite"></div>
                     </div>
                     
                     <div id="answerSection" style="display: none;">
                         <h3>Your Turn to Answer!</h3>
                         <div id="typeAnswerInput" class="form-group" style="display: none;">
-                            <input type="text" id="answerInput" class="answer-input" placeholder="Enter your answer..." />
+                            <input type="text" id="answerInput" class="answer-input" placeholder="Enter your answer..." autocomplete="off" />
                             <button id="submitAnswerBtn" class="btn btn-primary">Submit Answer</button>
                         </div>
                         <div id="mcAnswerInput" class="mc-options" style="display: none;">
@@ -56,10 +63,9 @@
     </div>
     
     <script>
-        const roomCode = '{{ room_code }}';
-        const playerName = '{{ player_name }}';
+        const roomCode = {{ room_code|tojson }};
+        const playerName = {{ player_name|tojson }};
     </script>
     <script src="{{ url_for('static', filename='js/player_game.js') }}"></script>
 </body>
 </html>
-

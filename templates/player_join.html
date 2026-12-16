@@ -10,6 +10,7 @@
     <div class="container">
         <div class="login-box">
             <h1>Join Jeopardy Game</h1>
+            <div id="sessionMessage" class="error-message" style="display: none;"></div>
             {% if error %}
                 <div class="error-message">{{ error }}</div>
             {% endif %}
@@ -18,17 +19,28 @@
                     <label for="room_code">Room Code:</label>
                     <input type="text" id="room_code" name="room_code" maxlength="6" 
                            pattern="[0-9]{6}" inputmode="numeric"
-                           placeholder="Enter 6-digit code" required>
+                           placeholder="Enter 6-digit code" value="{{ room_code or '' }}" required autocomplete="off">
                 </div>
                 <div class="form-group">
                     <label for="player_name">Your Name:</label>
-                    <input type="text" id="player_name" name="player_name" required>
+                    <input type="text" id="player_name" name="player_name" maxlength="50"
+                           placeholder="Enter your name" value="{{ player_name or '' }}" required autocomplete="off">
                 </div>
                 <button type="submit" class="btn btn-primary">Join Game</button>
             </form>
             <p><a href="{{ url_for('main.index') }}">Back to Home</a></p>
         </div>
     </div>
+    <script>
+        const msg = sessionStorage.getItem('jeopardy_join_message');
+        if (msg) {
+            const msgEl = document.getElementById('sessionMessage');
+            if (msgEl) {
+                msgEl.textContent = msg;
+                msgEl.style.display = 'block';
+            }
+            sessionStorage.removeItem('jeopardy_join_message');
+        }
+    </script>
 </body>
 </html>
-

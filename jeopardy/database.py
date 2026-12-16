@@ -42,6 +42,8 @@ def init_db():
                     buzzer_reopen_time_ms BIGINT NULL,
                     buzzer_round INT NOT NULL DEFAULT 1,
                     current_buzzer_player_id INT,
+                    answer_deadline_ms BIGINT NULL,
+                    joining_locked BOOLEAN DEFAULT FALSE,
                     is_ended BOOLEAN DEFAULT FALSE,
                     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
                     FOREIGN KEY (host_id) REFERENCES users(id),
@@ -64,6 +66,15 @@ def init_db():
                 cursor.execute("ALTER TABLE games ADD COLUMN game_description TEXT DEFAULT NULL")
             except:
                 pass
+            try:
+                cursor.execute("ALTER TABLE games ADD COLUMN answer_deadline_ms BIGINT NULL")
+            except:
+                pass
+            try:
+                cursor.execute("ALTER TABLE games ADD COLUMN joining_locked BOOLEAN DEFAULT FALSE")
+            except:
+                pass
+
             cursor.execute("SHOW COLUMNS FROM games LIKE 'buzzer_reopen_time'")
             if not cursor.fetchone():
                 cursor.execute("ALTER TABLE games ADD COLUMN buzzer_reopen_time TIMESTAMP NULL")
@@ -101,10 +112,26 @@ def init_db():
                     can_buzz BOOLEAN DEFAULT TRUE,
                     buzzer_reopen_time TIMESTAMP NULL,
                     buzzer_reopen_time_ms BIGINT NULL,
+                    rejoin_token_hash VARCHAR(64) NULL,
+                    last_seen_ms BIGINT NULL,
+                    is_active BOOLEAN DEFAULT TRUE,
                     FOREIGN KEY (game_id) REFERENCES games(id),
                     INDEX idx_game_id (game_id)
                 )
             """)
+
+            try:
+                cursor.execute("ALTER TABLE players ADD COLUMN rejoin_token_hash VARCHAR(64) NULL")
+            except:
+                pass
+            try:
+                cursor.execute("ALTER TABLE players ADD COLUMN last_seen_ms BIGINT NULL")
+            except:
+                pass
+            try:
+                cursor.execute("ALTER TABLE players ADD COLUMN is_active BOOLEAN DEFAULT TRUE")
+            except:
+                pass
 
             # Questions table
             cursor.execute("""
@@ -115,6 +142,7 @@ def init_db():
                     value INT NOT NULL,
                     question_text TEXT NOT NULL,
                     answer TEXT NOT NULL,
+                    alternate_answers TEXT NULL,
                     question_type VARCHAR(20) DEFAULT 'type_answer',
                     options TEXT,
                     correct_option_index INT DEFAULT 0,
@@ -153,7 +181,11 @@ def init_db():
                 cursor.execute("ALTER TABLE questions ADD COLUMN audio_path VARCHAR(255)")
             except:
                 pass
-            
+            try:
+                cursor.execute("ALTER TABLE questions ADD COLUMN alternate_answers TEXT NULL")
+            except:
+                pass
+
             # Add buzzer_reopen_time column if it doesn't exist
             cursor.execute("SHOW COLUMNS FROM players LIKE 'buzzer_reopen_time'")
             if not cursor.fetchone():
@@ -194,11 +226,17 @@ def init_db():
                     player_id INT NOT NULL,
                     answer_text TEXT NOT NULL,
                     is_correct BOOLEAN DEFAULT FALSE,
+                    points_delta INT DEFAULT 0,
                     answered_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
                     FOREIGN KEY (question_id) REFERENCES questions(id),
                     FOREIGN KEY (player_id) REFERENCES players(id)
                 )
             """)
+
+            try:
+                cursor.execute("ALTER TABLE answers ADD COLUMN points_delta INT DEFAULT 0")
+            except:
+                pass
 
             cursor.execute("""
                 CREATE TABLE IF NOT EXISTS buzz_attempts (

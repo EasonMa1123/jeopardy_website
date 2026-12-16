@@ -1,83 +1,72 @@
+import json
 from flask import Blueprint, jsonify, request, session
 
-from ..buzzer import _finish_wrong_buzz, _refresh_buzzer_state, _server_time_ms
+from ..buzzer import (
+    _finish_wrong_buzz,
+    _refresh_buzzer_state,
+    _resolve_pending_buzz,
+    _buzz_results,
+    _latest_answer,
+    _game_finished,
+    _server_time_ms,
+)
 from ..common import host_login_required
-from ..config import BUZZER_COLLECTION_MS
+from ..config import PLAYER_PRESENT_MS
 from ..database import get_db_connection
 
 bp = Blueprint("host_play", __name__)
 
+
 @bp.route('/host/submit_answer', methods=['POST'])
 @host_login_required
 def submit_answer():
-    data = request.json
-    player_id = data.get('player_id')
-    is_correct = data.get('is_correct', False)  # Host manually marks as correct/wrong
-    
+    data = request.get_json(silent=True) or {}
+    room_code = data.get('room_code')
+    is_correct = bool(data.get('is_correct', False))
+
     conn = get_db_connection()
     try:
         with conn.cursor() as cursor:
-            # Get player and current question
             cursor.execute("""
-                SELECT p.*, g.current_question_id, g.current_buzzer_player_id,
-                       g.buzzer_round, g.id as game_id, g.host_id
-                FROM players p
-                JOIN games g ON p.game_id = g.id
-                WHERE p.id = %s
+                SELECT g.* FROM games g
+                WHERE g.room_code = %s AND g.host_id = %s
                 FOR UPDATE
-            """, (player_id,))
-            player = cursor.fetchone()
-            
-            if not player or player['host_id'] != session['host_id']:
-                return jsonify({'success': False, 'error': 'Unauthorized'}), 403
-            
-            if not player['current_question_id']:
-                return jsonify({'success': False, 'error': 'No active question'}), 400
-            if player['current_buzzer_player_id'] != player_id:
-                return jsonify({'success': False, 'error': 'Player is not the current answerer'}), 400
-            
-            # Get question
-            cursor.execute("SELECT * FROM questions WHERE id = %s", (player['current_question_id'],))
-            question = cursor.fetchone()
-            
-            # Get the latest answer from this player for this question
-            cursor.execute("""
-                SELECT * FROM answers 
-                WHERE question_id = %s AND player_id = %s 
-                ORDER BY answered_at DESC LIMIT 1
-            """, (question['id'], player_id))
-            answer_record = cursor.fetchone()
-            
-            if not answer_record:
-                return jsonify({'success': False, 'error': 'No answer found'}), 400
-            
-            # Update answer correctness
-            cursor.execute("""
-                UPDATE answers SET is_correct = %s WHERE id = %s
-            """, (is_correct, answer_record['id']))
-            
-            # Get player name for response
-            player_name = player.get('name', 'Unknown')
-            
-            if is_correct:
-                cursor.execute("""
-                    UPDATE buzz_attempts SET status = 'used'
-                    WHERE question_id = %s AND round_number = %s
-                      AND player_id = %s AND status = 'selected'
-                """, (question['id'], player['buzzer_round'], player_id))
+            """, (room_code, session['host_id']))
+            game = cursor.fetchone()
 
-                # Update player score
-                cursor.execute("""
-                    UPDATE players SET score = score + %s WHERE id = %s
-                """, (question['value'], player_id))
-                
-                # Mark question as answered and track who answered
-                cursor.execute("""
-                    UPDATE questions SET is_answered = TRUE, answered_by_player_id = %s WHERE id = %s
-                """, (player_id, question['id'],))
-                
-                # Reset game state and track last correct player
-                try:
+            if not game:
+                return jsonify({'success': False, 'error': 'Game not found'}), 404
+
+            if not game['current_question_id']:
+                return jsonify({'success': False, 'error': 'No active question'}), 400
+
+            cursor.execute("SELECT * FROM questions WHERE id = %s", (game['current_question_id'],))
+            question = cursor.fetchone()
+
+            # Case A: A player is currently answering
+            if game['current_buzzer_player_id']:
+                curr_player_id = game['current_buzzer_player_id']
+                if is_correct:
+                    points_delta = question['value']
+                    cursor.execute("""
+                        INSERT INTO answers (question_id, player_id, answer_text, is_correct, points_delta)
+                        VALUES (%s, %s, %s, TRUE, %s)
+                    """, (question['id'], curr_player_id, '(marked correct by host)', points_delta))
+
+                    cursor.execute("""
+                        UPDATE buzz_attempts SET status = 'used'
+                        WHERE question_id = %s AND round_number = %s
+                          AND player_id = %s AND status = 'selected'
+                    """, (question['id'], game['buzzer_round'], curr_player_id))
+
+                    cursor.execute("""
+                        UPDATE players SET score = score + %s WHERE id = %s
+                    """, (points_delta, curr_player_id))
+
+                    cursor.execute("""
+                        UPDATE questions SET is_answered = TRUE, answered_by_player_id = %s WHERE id = %s
+                    """, (curr_player_id, question['id']))
+
                     cursor.execute("""
                         UPDATE games 
                         SET current_question_id = NULL,
@@ -89,68 +78,233 @@ def submit_answer():
                             buzzer_reopen_time = NULL,
                             buzzer_reopen_time_ms = NULL,
                             current_buzzer_player_id = NULL,
+                            answer_deadline_ms = NULL,
+                            last_answered_question_id = %s,
                             last_correct_player_id = %s
                         WHERE id = %s
-                    """, (player_id, player['game_id'],))
-                except Exception as e:
-                    # If column doesn't exist, try to add it
-                    if "Unknown column 'last_correct_player_id'" in str(e):
-                        try:
-                            cursor.execute("ALTER TABLE games ADD COLUMN last_correct_player_id INT DEFAULT NULL")
-                            cursor.execute("""
-                                UPDATE games 
-                                SET current_question_id = NULL,
-                                    question_start_time = NULL,
-                                    question_start_time_ms = NULL,
-                                    buzzer_active = FALSE,
-                                    buzzer_opened_at = NULL,
-                                    buzzer_opened_at_ms = NULL,
-                                    buzzer_reopen_time = NULL,
-                                    buzzer_reopen_time_ms = NULL,
-                                    current_buzzer_player_id = NULL,
-                                    last_correct_player_id = %s
-                                WHERE id = %s
-                            """, (player_id, player['game_id'],))
-                        except:
-                            cursor.execute("""
-                                UPDATE games 
-                                SET current_question_id = NULL,
-                                    question_start_time = NULL,
-                                    question_start_time_ms = NULL,
-                                    buzzer_active = FALSE,
-                                    buzzer_opened_at = NULL,
-                                buzzer_opened_at_ms = NULL,
-                                    buzzer_reopen_time = NULL,
-                                buzzer_reopen_time_ms = NULL,
-                                    current_buzzer_player_id = NULL
-                                WHERE id = %s
-                            """, (player['game_id'],))
-                    else:
-                        raise
-                
-                # Reset all players' buzzer status
+                    """, (question['id'], curr_player_id, game['id']))
+
+                    cursor.execute("""
+                        UPDATE players SET can_buzz = TRUE, buzzer_reopen_time = NULL, buzzer_reopen_time_ms = NULL
+                        WHERE game_id = %s AND is_active = TRUE
+                    """, (game['id'],))
+                    conn.commit()
+                    return jsonify({'success': True, 'is_correct': True, 'points_delta': points_delta})
+                else:
+                    cursor.execute("""
+                        INSERT INTO answers (question_id, player_id, answer_text, is_correct, points_delta)
+                        VALUES (%s, %s, %s, FALSE, 0)
+                    """, (question['id'], curr_player_id, '(marked incorrect by host)'))
+
+                    _finish_wrong_buzz(cursor, game['id'], question['id'], game['buzzer_round'], curr_player_id)
+                    conn.commit()
+                    return jsonify({'success': True, 'is_correct': False, 'points_delta': 0})
+
+            # Case B: Nobody answering but latest answer for current question exists and is incorrect and is_correct True
+            cursor.execute("""
+                SELECT * FROM answers WHERE question_id = %s ORDER BY id DESC LIMIT 1
+            """, (question['id'],))
+            latest = cursor.fetchone()
+
+            if latest and not latest['is_correct'] and is_correct:
+                points_delta = question['value']
+                target_player_id = latest['player_id']
+
                 cursor.execute("""
-                    UPDATE players
-                    SET can_buzz = TRUE, buzzer_reopen_time = NULL, buzzer_reopen_time_ms = NULL
-                    WHERE game_id = %s
-                """, (player['game_id'],))
-            else:
-                _finish_wrong_buzz(
-                    cursor, player['game_id'], question['id'],
-                    player['buzzer_round'], player_id
-                )
-            
+                    UPDATE answers SET is_correct = TRUE, points_delta = %s WHERE id = %s
+                """, (points_delta, latest['id']))
+
+                cursor.execute("""
+                    UPDATE players SET score = score + %s WHERE id = %s
+                """, (points_delta, target_player_id))
+
+                cursor.execute("""
+                    UPDATE questions SET is_answered = TRUE, answered_by_player_id = %s WHERE id = %s
+                """, (target_player_id, question['id']))
+
+                cursor.execute("""
+                    UPDATE games 
+                    SET current_question_id = NULL,
+                        question_start_time = NULL,
+                        question_start_time_ms = NULL,
+                        buzzer_active = FALSE,
+                        buzzer_opened_at = NULL,
+                        buzzer_opened_at_ms = NULL,
+                        buzzer_reopen_time = NULL,
+                        buzzer_reopen_time_ms = NULL,
+                        current_buzzer_player_id = NULL,
+                        answer_deadline_ms = NULL,
+                        last_answered_question_id = %s,
+                        last_correct_player_id = %s
+                    WHERE id = %s
+                """, (question['id'], target_player_id, game['id']))
+
+                cursor.execute("""
+                    UPDATE players SET can_buzz = TRUE, buzzer_reopen_time = NULL, buzzer_reopen_time_ms = NULL
+                    WHERE game_id = %s AND is_active = TRUE
+                """, (game['id'],))
+                conn.commit()
+                return jsonify({'success': True, 'is_correct': True, 'points_delta': points_delta})
+
+            # Case C: Nobody answering, latest answer correct already, or no answer
+            return jsonify({'success': False, 'error': 'Cannot submit or override answer for this question'}), 400
+
+    finally:
+        conn.close()
+
+
+@bp.route('/host/skip_player', methods=['POST'])
+@host_login_required
+def skip_player():
+    data = request.get_json(silent=True) or {}
+    room_code = data.get('room_code')
+    if not room_code:
+        return jsonify({'success': False, 'error': 'Room code required'}), 400
+
+    conn = get_db_connection()
+    try:
+        with conn.cursor() as cursor:
+            cursor.execute("""
+                SELECT * FROM games WHERE room_code = %s AND host_id = %s FOR UPDATE
+            """, (room_code, session['host_id']))
+            game = cursor.fetchone()
+            if not game:
+                return jsonify({'success': False, 'error': 'Game not found'}), 404
+            if not game['current_question_id'] or not game['current_buzzer_player_id']:
+                return jsonify({'success': False, 'error': 'Nobody is currently answering'}), 400
+
+            curr_player_id = game['current_buzzer_player_id']
+            q_id = game['current_question_id']
+            b_round = game['buzzer_round']
+
+            cursor.execute("""
+                INSERT INTO answers (question_id, player_id, answer_text, is_correct, points_delta)
+                VALUES (%s, %s, %s, FALSE, 0)
+            """, (q_id, curr_player_id, '(skipped by host)'))
+
+            _finish_wrong_buzz(cursor, game['id'], q_id, b_round, curr_player_id)
             conn.commit()
     finally:
         conn.close()
-    
-    return jsonify({
-        'success': True, 
-        'is_correct': is_correct,
-        'player_name': player_name,
-        'answer_text': answer_record['answer_text'],
-        'question_value': question['value'] if is_correct else 0
-    })
+
+    return jsonify({'success': True})
+
+
+@bp.route('/host/close_question', methods=['POST'])
+@host_login_required
+def close_question():
+    data = request.get_json(silent=True) or {}
+    room_code = data.get('room_code')
+    if not room_code:
+        return jsonify({'success': False, 'error': 'Room code required'}), 400
+
+    conn = get_db_connection()
+    try:
+        with conn.cursor() as cursor:
+            cursor.execute("""
+                SELECT * FROM games WHERE room_code = %s AND host_id = %s FOR UPDATE
+            """, (room_code, session['host_id']))
+            game = cursor.fetchone()
+            if not game:
+                return jsonify({'success': False, 'error': 'Game not found'}), 404
+            if not game['current_question_id']:
+                return jsonify({'success': False, 'error': 'No current question'}), 400
+
+            q_id = game['current_question_id']
+            cursor.execute("UPDATE questions SET is_answered = TRUE, answered_by_player_id = NULL WHERE id = %s", (q_id,))
+            cursor.execute("""
+                UPDATE games 
+                SET current_question_id = NULL,
+                    question_start_time = NULL,
+                    question_start_time_ms = NULL,
+                    buzzer_active = FALSE,
+                    buzzer_opened_at = NULL,
+                    buzzer_opened_at_ms = NULL,
+                    buzzer_reopen_time = NULL,
+                    buzzer_reopen_time_ms = NULL,
+                    current_buzzer_player_id = NULL,
+                    answer_deadline_ms = NULL,
+                    last_answered_question_id = %s
+                WHERE id = %s
+            """, (q_id, game['id']))
+            cursor.execute("""
+                UPDATE players SET can_buzz = TRUE, buzzer_reopen_time = NULL, buzzer_reopen_time_ms = NULL
+                WHERE game_id = %s AND is_active = TRUE
+            """, (game['id'],))
+            conn.commit()
+    finally:
+        conn.close()
+
+    return jsonify({'success': True})
+
+
+@bp.route('/host/kick_player', methods=['POST'])
+@host_login_required
+def kick_player():
+    data = request.get_json(silent=True) or {}
+    player_id = data.get('player_id')
+    if not player_id:
+        return jsonify({'success': False, 'error': 'Player ID required'}), 400
+
+    conn = get_db_connection()
+    try:
+        with conn.cursor() as cursor:
+            cursor.execute("""
+                SELECT p.*, g.host_id, g.current_question_id, g.current_buzzer_player_id, g.buzzer_round, g.id as game_id
+                FROM players p
+                JOIN games g ON p.game_id = g.id
+                WHERE p.id = %s
+                FOR UPDATE
+            """, (player_id,))
+            player = cursor.fetchone()
+            if not player or player['host_id'] != session.get('host_id'):
+                return jsonify({'success': False, 'error': 'Player not found'}), 404
+
+            if player['id'] == player['current_buzzer_player_id'] and player['current_question_id']:
+                _finish_wrong_buzz(cursor, player['game_id'], player['current_question_id'], player['buzzer_round'], player['id'])
+
+            if player['current_question_id']:
+                cursor.execute("""
+                    DELETE FROM buzz_attempts
+                    WHERE player_id = %s AND question_id = %s AND status IN ('pending', 'queued')
+                """, (player['id'], player['current_question_id']))
+
+            cursor.execute("""
+                UPDATE players SET is_active = FALSE, can_buzz = FALSE WHERE id = %s
+            """, (player['id'],))
+            conn.commit()
+    finally:
+        conn.close()
+
+    return jsonify({'success': True})
+
+
+@bp.route('/host/toggle_joining', methods=['POST'])
+@host_login_required
+def toggle_joining():
+    data = request.get_json(silent=True) or {}
+    room_code = data.get('room_code')
+    if not room_code:
+        return jsonify({'success': False, 'error': 'Room code required'}), 400
+
+    conn = get_db_connection()
+    try:
+        with conn.cursor() as cursor:
+            cursor.execute("""
+                SELECT * FROM games WHERE room_code = %s AND host_id = %s FOR UPDATE
+            """, (room_code, session['host_id']))
+            game = cursor.fetchone()
+            if not game:
+                return jsonify({'success': False, 'error': 'Game not found'}), 404
+
+            new_status = not bool(game.get('joining_locked', False))
+            cursor.execute("UPDATE games SET joining_locked = %s WHERE id = %s", (new_status, game['id']))
+            conn.commit()
+    finally:
+        conn.close()
+
+    return jsonify({'success': True, 'joining_locked': new_status})
+
 
 @bp.route('/host/game_state/<room_code>')
 @host_login_required
@@ -165,52 +319,54 @@ def host_game_state(room_code):
                 FOR UPDATE
             """, (room_code, session['host_id']))
             game = cursor.fetchone()
-            
+
             if not game:
                 return jsonify({'error': 'Game not found'}), 404
 
             buzzer_state = _refresh_buzzer_state(cursor, game)
+            now_ms = _server_time_ms()
             conn.commit()
-            
+
             # Get current question
             current_question = None
             if game['current_question_id']:
                 cursor.execute("SELECT * FROM questions WHERE id = %s", (game['current_question_id'],))
                 current_question = cursor.fetchone()
                 if current_question and current_question.get('options'):
-                    import json
                     try:
                         current_question['options_list'] = json.loads(current_question['options'])
-                    except:
+                    except Exception:
                         current_question['options_list'] = []
-            
-            # Get players - show all players with their answer status for current question
-            players = []
+
+            # Get active players explicit columns ranked score DESC, buzzer_order
+            cursor.execute("""
+                SELECT id, name, score, buzzer_order, can_buzz, buzzer_reopen_time_ms, last_seen_ms, is_active
+                FROM players
+                WHERE game_id = %s AND is_active = TRUE
+                ORDER BY score DESC, buzzer_order
+            """, (game['id'],))
+            players = cursor.fetchall() or []
+            for p in players:
+                p['is_connected'] = bool(p['last_seen_ms'] and (now_ms - p['last_seen_ms'] <= PLAYER_PRESENT_MS))
+
+            answered_players = []
             if game['current_question_id']:
-                # Get all players who answered the current question, with their answer status
                 cursor.execute("""
-                    SELECT DISTINCT p.*, 
+                    SELECT DISTINCT p.id, p.name, p.score,
                            (SELECT is_correct FROM answers 
                             WHERE player_id = p.id AND question_id = %s 
-                            ORDER BY answered_at DESC LIMIT 1) as is_correct_answer
+                            ORDER BY id DESC LIMIT 1) as is_correct_answer
                     FROM players p
                     JOIN answers a ON p.id = a.player_id
-                    WHERE a.question_id = %s AND p.game_id = %s
-                    ORDER BY p.buzzer_order
+                    WHERE a.question_id = %s AND p.game_id = %s AND p.is_active = TRUE
+                    ORDER BY p.score DESC
                 """, (game['current_question_id'], game['current_question_id'], game['id']))
-                players = cursor.fetchall()
-            else:
-                # If no current question, show all players
-                cursor.execute("""
-                    SELECT * FROM players WHERE game_id = %s ORDER BY buzzer_order
-                """, (game['id'],))
-                players = cursor.fetchall()
-            
-            # Get current buzzer player
-            buzzer_player = None
+                answered_players = cursor.fetchall() or []
+
+            current_buzzer_player = None
             if game['current_buzzer_player_id']:
-                cursor.execute("SELECT * FROM players WHERE id = %s", (game['current_buzzer_player_id'],))
-                buzzer_player = cursor.fetchone()
+                cursor.execute("SELECT id, name FROM players WHERE id = %s", (game['current_buzzer_player_id'],))
+                current_buzzer_player = cursor.fetchone()
 
             buzz_candidates = []
             buzz_queue = []
@@ -222,9 +378,10 @@ def host_game_state(room_code):
                     JOIN players p ON p.id = b.player_id
                     WHERE b.question_id = %s AND b.round_number = %s
                       AND b.status = 'pending'
-                    ORDER BY b.pressed_at_ms, b.received_at_ms, b.id
+                    ORDER BY b.received_at_ms, b.id
                 """, (game['current_question_id'], game['buzzer_round']))
-                buzz_candidates = cursor.fetchall()
+                buzz_candidates = cursor.fetchall() or []
+
                 cursor.execute("""
                     SELECT b.id, b.player_id, p.name AS player_name,
                            b.pressed_at_ms, b.received_at_ms
@@ -232,50 +389,32 @@ def host_game_state(room_code):
                     JOIN players p ON p.id = b.player_id
                     WHERE b.question_id = %s AND b.round_number = %s
                       AND b.status = 'queued'
-                    ORDER BY b.pressed_at_ms, b.received_at_ms, b.id
+                    ORDER BY b.received_at_ms, b.id
                 """, (game['current_question_id'], game['buzzer_round']))
-                buzz_queue = cursor.fetchall()
-            
-            # Get latest answer submission for current question
-            latest_answer = None
-            if game['current_question_id']:
-                # Always get the latest answer for the current question (for immediate popup display)
-                cursor.execute("""
-                    SELECT a.*, p.name as player_name 
-                    FROM answers a
-                    JOIN players p ON a.player_id = p.id
-                    WHERE a.question_id = %s
-                    ORDER BY a.answered_at DESC LIMIT 1
-                """, (game['current_question_id'],))
-                latest_answer = cursor.fetchone()
-            
-            # Get all answer attempts for current question (to show history)
+                buzz_queue = cursor.fetchall() or []
+
+            target_q_id = game['current_question_id'] or game.get('last_answered_question_id')
+            latest_answer = _latest_answer(cursor, target_q_id) if target_q_id else None
+
             answer_history = []
             if game['current_question_id']:
                 cursor.execute("""
-                    SELECT a.*, p.name as player_name 
+                    SELECT a.id, a.question_id, a.player_id, a.answer_text, a.is_correct, a.points_delta, a.answered_at, p.name as player_name 
                     FROM answers a
                     JOIN players p ON a.player_id = p.id
                     WHERE a.question_id = %s
-                    ORDER BY a.answered_at DESC
+                    ORDER BY a.id DESC
                 """, (game['current_question_id'],))
-                answer_history = cursor.fetchall()
-                
-                # If latest_answer is not set but we have answer_history, use the most recent
-                if not latest_answer and answer_history:
-                    latest_answer = answer_history[0]
-            
-            # Get all questions with answered status for frontend updates
+                answer_history = cursor.fetchall() or []
+
             cursor.execute("""
                 SELECT q.id, q.is_answered, q.answered_by_player_id, p.name as answered_by_name
                 FROM questions q
                 LEFT JOIN players p ON q.answered_by_player_id = p.id
                 WHERE q.game_id = %s
             """, (game['id'],))
-            questions_status = cursor.fetchall()
-            
-            # Check if there was a recent answer (for showing popup when question is cleared on correct answer)
-            # Get the most recent answer from the last question that was active
+            questions_status = cursor.fetchall() or []
+
             recent_answer = None
             if not game['current_question_id'] and game.get('last_answered_question_id'):
                 cursor.execute("""
@@ -284,29 +423,38 @@ def host_game_state(room_code):
                     JOIN players p ON a.player_id = p.id
                     JOIN questions q ON a.question_id = q.id
                     WHERE a.question_id = %s
-                    ORDER BY a.answered_at DESC LIMIT 1
+                    ORDER BY a.id DESC LIMIT 1
                 """, (game['last_answered_question_id'],))
                 recent_answer = cursor.fetchone()
-            
+
             countdown_remaining = (buzzer_state['countdown_remaining_ms'] + 999) // 1000
             buzzer_expired = buzzer_state['buzzer_expired']
-            
-            # Get last correct player info
+
             last_correct_player = None
             if game.get('last_correct_player_id'):
                 cursor.execute("SELECT id, name, score FROM players WHERE id = %s", (game['last_correct_player_id'],))
                 last_correct_player = cursor.fetchone()
 
+            answer_remaining_ms = None
+            if game.get('answer_deadline_ms'):
+                answer_remaining_ms = max(0, game['answer_deadline_ms'] - now_ms)
+
+            buzz_results = _buzz_results(cursor, game)
+            game_finished = _game_finished(cursor, game)
+            standings = players
+
             conn.commit()
-            
+
     finally:
         conn.close()
-    
+
     return jsonify({
         'game': game,
         'current_question': current_question,
         'players': players,
-        'buzzer_player': buzzer_player,
+        'answered_players': answered_players,
+        'buzzer_player': current_buzzer_player,
+        'current_buzzer_player': current_buzzer_player,
         'buzzer_expired': buzzer_expired,
         'latest_answer': latest_answer,
         'answer_history': answer_history,
@@ -316,21 +464,20 @@ def host_game_state(room_code):
         'window_remaining_ms': buzzer_state['window_remaining_ms'],
         'buzz_candidates': buzz_candidates,
         'buzz_queue': buzz_queue,
-        'server_time_ms': _server_time_ms(),
+        'server_time_ms': now_ms,
         'questions': questions_status,
         'recent_answer': recent_answer,
-        'last_correct_player': last_correct_player
+        'last_correct_player': last_correct_player,
+        'answer_remaining_ms': answer_remaining_ms,
+        'buzz_results': buzz_results,
+        'game_finished': game_finished,
+        'standings': standings
     })
+
 
 @bp.route('/host/resolve_buzz/<room_code>', methods=['POST'])
 @host_login_required
 def resolve_buzz(room_code):
-    data = request.get_json(silent=True) or {}
-    try:
-        attempt_id = int(data.get('attempt_id'))
-    except (TypeError, ValueError):
-        return jsonify({'success': False, 'error': 'Invalid buzz attempt'}), 400
-
     conn = get_db_connection()
     try:
         with conn.cursor() as cursor:
@@ -342,38 +489,10 @@ def resolve_buzz(room_code):
             game = cursor.fetchone()
             if not game:
                 return jsonify({'success': False, 'error': 'Game not found'}), 404
-            if not game['current_question_id'] or game['current_buzzer_player_id']:
-                return jsonify({'success': True, 'pending': True})
 
-            cursor.execute("""
-                SELECT id, player_id, pressed_at_ms, received_at_ms
-                FROM buzz_attempts
-                WHERE question_id = %s AND round_number = %s AND status = 'pending'
-                ORDER BY pressed_at_ms, received_at_ms, id
-                LIMIT 1
-            """, (game['current_question_id'], game['buzzer_round']))
-            fastest_attempt = cursor.fetchone()
-            if not fastest_attempt:
-                return jsonify({'success': True, 'pending': True})
-
-            if _server_time_ms() - fastest_attempt['received_at_ms'] < BUZZER_COLLECTION_MS:
-                return jsonify({'success': True, 'pending': True})
-            if attempt_id != fastest_attempt['id']:
-                return jsonify({'success': True, 'pending': True})
-
-            cursor.execute("""
-                UPDATE buzz_attempts
-                SET status = 'queued'
-                WHERE question_id = %s AND round_number = %s AND status = 'pending'
-            """, (game['current_question_id'], game['buzzer_round']))
-            cursor.execute("""
-                UPDATE buzz_attempts SET status = 'selected' WHERE id = %s
-            """, (fastest_attempt['id'],))
-            cursor.execute("""
-                UPDATE games SET current_buzzer_player_id = %s WHERE id = %s
-            """, (fastest_attempt['player_id'], game['id']))
+            winner_id = _resolve_pending_buzz(cursor, game)
             conn.commit()
     finally:
         conn.close()
 
-    return jsonify({'success': True, 'player_id': fastest_attempt['player_id']})
+    return jsonify({'success': True, 'player_id': winner_id})

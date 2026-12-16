@@ -10,15 +10,26 @@
 <body>
     <div class="game-container">
         <div class="game-header">
-            <div style="display: flex; flex-direction: row; gap: 10px;">
+            <div style="display: flex; flex-direction: row; gap: 10px; align-items: center;">
                 <h1>{% if game.game_name %}{{ game.game_name }}{% else %}Room: {{ game.room_code }}{% endif %}</h1>
                 {% if game.game_description %}
                 <p class="game-description-header">{{ game.game_description }}</p>
                 {% endif %}
-                
             </div>
-            <p style="font-size: 4rem;"><strong>Room Code: {{ game.room_code }}</strong></p>
-            <a href="{{ url_for('auth.host_dashboard') }}" class="btn btn-secondary">Back to Dashboard</a>
+            <p style="font-size: 4rem; margin: 10px 0;"><strong>Room Code: {{ game.room_code }}</strong></p>
+            <div style="display: flex; gap: 10px; align-items: center; margin-top: 10px;">
+                <button id="toggleJoiningBtn" class="btn {% if game.joining_locked %}btn-warning{% else %}btn-secondary{% endif %}">
+                    {% if game.joining_locked %}Unlock Joining{% else %}Lock Joining{% endif %}
+                </button>
+                <button id="restartGameBtn" class="btn btn-secondary">Restart Game</button>
+                <button id="endGameBtn" class="btn btn-danger">End Game</button>
+                <a href="{{ url_for('auth.host_dashboard') }}" class="btn btn-secondary">Back to Dashboard</a>
+            </div>
+        </div>
+
+        <div id="finalStandingsPanel" class="final-standings-panel" style="display: none; background: #fff3cd; border: 2px solid #ffeeba; border-radius: 8px; padding: 20px; margin-bottom: 20px; text-align: center;">
+            <h2 style="color: #856404; margin-top: 0;">🎉 Game Finished! Final Standings 🎉</h2>
+            <div id="finalStandingsList" style="max-width: 500px; margin: 0 auto; text-align: left;"></div>
         </div>
         
         <div class="game-layout">
@@ -52,14 +63,36 @@
             </div>
             
             <div class="right-panel">
-                <div class="game-controls">
-                    <button id="restartGameBtn" class="btn btn-secondary">Restart Game</button>
-                    <button id="endGameBtn" class="btn btn-danger">End Game</button>
-                </div>
                 <div class="current-question-section">
                     <h2>Current Question</h2>
                     <div id="currentQuestionDisplay">
                         <p>No question active. Click a question card to start.</p>
+                    </div>
+                    <div id="hostQuestionControls" style="margin-top: 15px; display: flex; gap: 8px; flex-wrap: wrap;">
+                        <button id="markCorrectBtn" class="btn btn-success" disabled>Mark Correct</button>
+                        <button id="markWrongBtn" class="btn btn-warning" disabled>Mark Wrong</button>
+                        <button id="skipPlayerBtn" class="btn btn-secondary" disabled>Skip Player</button>
+                        <button id="closeQuestionBtn" class="btn btn-danger" disabled>Close Question</button>
+                    </div>
+                </div>
+
+                <div class="buzzer-section">
+                    <h2>Buzzer Status</h2>
+                    <div id="buzzerStatus" aria-live="polite">
+                        <p>Waiting for question...</p>
+                    </div>
+                    <div id="answerSection" style="display: none;">
+                        <h3>Current Answerer</h3>
+                        <div id="currentAnswerer"></div>
+                        <div id="submittedAnswer" class="submitted-answer"></div>
+                    </div>
+                    <div id="buzzResultsSection" style="display: none; margin-top: 15px;">
+                        <h3>Buzz Race &amp; Queue</h3>
+                        <div id="buzzResultsList" class="buzz-results-list"></div>
+                    </div>
+                    <div id="answerHistory" class="answer-history" style="display: none; margin-top: 15px;">
+                        <h3>Answer History</h3>
+                        <div id="answerHistoryList"></div>
                     </div>
                 </div>
                 
@@ -74,23 +107,6 @@
                         {% endfor %}
                     </div>
                 </div>
-                
-                <div class="buzzer-section">
-                    <h2>Buzzer Status</h2>
-                    <div id="buzzerStatus">
-                        <p>Waiting for question...</p>
-                    </div>
-                    <div id="answerSection" style="display: none;">
-                        <h3>Current Answerer</h3>
-                        <div id="currentAnswerer"></div>
-                        <div id="submittedAnswer" class="submitted-answer"></div>
-                        <p><em>Answer will be automatically checked when player submits.</em></p>
-                    </div>
-                    <div id="answerHistory" class="answer-history" style="display: none;">
-                        <h3>Answer History</h3>
-                        <div id="answerHistoryList"></div>
-                    </div>
-                </div>
             </div>
         </div>
     </div>
@@ -100,7 +116,6 @@
         <div class="modal-content question-modal-content">
             <span class="close">&times;</span>
             <div id="questionModalContent">
-                <!-- Content will be populated by JavaScript -->
             </div>
         </div>
     </div>
@@ -109,7 +124,6 @@
     <div id="answerResultModal" class="modal">
         <div class="modal-content answer-result-modal-content">
             <div id="answerResultContent">
-                <!-- Content will be populated by JavaScript -->
             </div>
         </div>
     </div>
@@ -121,4 +135,3 @@
     <script src="{{ url_for('static', filename='js/host_game.js') }}"></script>
 </body>
 </html>
-
