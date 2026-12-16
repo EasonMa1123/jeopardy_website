@@ -1103,3 +1103,115 @@
     grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
   }
 }
+
+/* Contrast + option alignment fixes (16 Dec 2026) */
+/* --- Question Popup & Multiple Choice Elements --- */
+.question-text-large {
+    background: #060CE9 !important;
+    color: #ffffff !important;
+    border: 1px solid #ffcc00 !important;
+    padding: 1.5rem;
+    border-radius: 8px;
+    font-size: 2.2rem;
+    font-weight: bold;
+    text-align: center;
+    margin-bottom: 1.5rem;
+}
+
+.mc-options-display, .mc-options, #mcOptionsList {
+    display: grid !important;
+    gap: 12px;
+    width: 100%;
+    margin: 15px 0;
+}
+
+.mc-option-display, .mc-option, .mc-option-btn {
+    background: #060CE9 !important;
+    color: #ffffff !important;
+    border: 2px solid #ffcc00 !important;
+    border-radius: 8px;
+    padding: 14px 18px;
+    font-size: 1.1rem;
+    font-weight: bold;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    text-align: center;
+    min-height: 60px;
+    box-sizing: border-box;
+    transition: all 0.2s ease;
+}
+
+.mc-option:hover, .mc-option-btn:hover {
+    background: #ffcc00 !important;
+    color: #020224 !important;
+}
+
+/* --- Dynamic Option Count Layouts (Grid Alignment) --- */
+.mc-count-2 {
+    grid-template-columns: repeat(2, 1fr);
+}
+
+.mc-count-3 {
+    grid-template-columns: repeat(2, 1fr);
+}
+.mc-count-3 .mc-option-display:nth-child(3),
+.mc-count-3 .mc-option:nth-child(3),
+.mc-count-3 .mc-option-btn:nth-child(3) {
+    grid-column: span 2;
+    max-width: 50%;
+    margin: 0 auto;
+    width: 100%;
+}
+
+.mc-count-4 {
+    grid-template-columns: repeat(2, 1fr);
+}
+
+.mc-count-5 {
+    grid-template-columns: repeat(6, 1fr);
+}
+.mc-count-5 > * { grid-column: span 2; }
+.mc-count-5 .mc-option-display:nth-child(4),
+.mc-count-5 .mc-option:nth-child(4),
+.mc-count-5 .mc-option-btn:nth-child(4) {
+    grid-column: 2 / span 2;
+}
+.mc-count-5 .mc-option-display:nth-child(5),
+.mc-count-5 .mc-option:nth-child(5),
+.mc-count-5 .mc-option-btn:nth-child(5) {
+    grid-column: 4 / span 2;
+}
+
+.mc-count-6 {
+    grid-template-columns: repeat(3, 1fr);
+}
+
+@media (max-width: 700px) {
+    .mc-count-2, .mc-count-3, .mc-count-4, .mc-count-5, .mc-count-6 {
+        grid-template-columns: 1fr !important;
+    }
+    .mc-count-3 .mc-option-display:nth-child(3),
+    .mc-count-3 .mc-option:nth-child(3),
+    .mc-count-3 .mc-option-btn:nth-child(3),
+    .mc-count-5 .mc-option-display:nth-child(5),
+    .mc-count-5 .mc-option:nth-child(5),
+    .mc-count-5 .mc-option-btn:nth-child(5) {
+        max-width: 100% !important;
+        grid-column: span 1 !important;
+    }
+}
+
+/* --- Setup & Game Sections --- */
+.setup-layout, .questions-section, .current-question-section {
+    background: #020224 !important;
+    color: #ffffff !important;
+}
+
+.setup-layout h2, .questions-section h2, .current-question-section h2 {
+    color: #ffcc00 !important;
+}
+
+.setup-layout label, .questions-section label {
+    color: #ffffff !important;
+}

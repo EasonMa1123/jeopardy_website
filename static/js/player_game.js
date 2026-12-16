@@ -323,13 +323,14 @@ function renderQuestionContent(q, state) {
             typeAnswerInput.style.display = 'none';
             mcAnswerInput.style.display = 'block';
             mcOptionsList.innerHTML = '';
+            mcOptionsList.className = 'mc-options mc-count-' + q.options_list.length;
             const labels = ['A', 'B', 'C', 'D', 'E', 'F'];
             q.options_list.forEach((option, index) => {
                 const label = labels[index] || String(index + 1);
                 const btn = document.createElement('button');
                 btn.type = 'button';
                 btn.className = 'mc-option-btn';
-                btn.style.cssText = 'display: block; width: 100%; margin: 8px 0; padding: 12px; font-size: 1rem; text-align: left; background: #f8f9fa; border: 2px solid #0d6efd; border-radius: 6px; cursor: pointer; color: #212529;';
+    
                 btn.dataset.option = option;
                 btn.dataset.label = label;
                 btn.innerHTML = `<span class="mc-label" style="font-weight: bold; margin-right: 8px;">${escapeHtml(label)}.</span> ${escapeHtml(option)}`;

@@ -253,7 +253,7 @@ async function showQuestionPopup(questionId) {
 
             if (question.question_type === 'multiple_choice' && question.options_list) {
                 const labels = ['A', 'B', 'C', 'D', 'E', 'F'];
-                optionsHtml = '<div class="mc-options-display"><p><strong>Options:</strong></p>';
+                optionsHtml = `<div class="mc-options-display mc-count-${question.options_list.length}">`;
                 question.options_list.forEach((option, index) => {
                     const labelStr = `${labels[index]}. ${escapeHtml(option)}`;
                     optionsHtml += `<div class="mc-option-display">${labelStr}</div>`;
@@ -425,7 +425,7 @@ function updateGameState(state) {
 
         if (question.question_type === 'multiple_choice' && question.options_list) {
             const labels = ['A', 'B', 'C', 'D', 'E', 'F'];
-            mcHtml = '<div class="mc-options-preview" style="margin: 10px 0;">';
+            mcHtml = `<div class="mc-options-display mc-count-${question.options_list.length}">`;
             question.options_list.forEach((opt, idx) => {
                 mcHtml += `<div class="mc-option-display">${labels[idx]}. ${escapeHtml(opt)}</div>`;
             });
